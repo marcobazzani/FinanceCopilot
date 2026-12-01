@@ -1148,10 +1148,10 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                 _Stat.savings => Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _SectionTitle(title: s.legendIncome, amount: '+${money.format(shown.income)}'),
+                    _SectionTitle(title: s.legendIncome, amount: _savingsPart(shown.income, money)),
                     _IncomeList(stats: shown, locale: widget.locale, language: widget.language, titled: false),
                     const SizedBox(height: 24),
-                    _SectionTitle(title: s.legendExpenses, amount: '−${money.format(shown.expenses)}'),
+                    _SectionTitle(title: s.legendExpenses, amount: _savingsPart(shown.expenses, money, out: true)),
                     _SpentList(spending: spending, stats: shown, locale: widget.locale, language: widget.language, titled: false),
                   ],
                 ),
@@ -1389,6 +1389,11 @@ class _ModeToggle extends StatelessWidget {
     );
   }
 }
+
+/// [amount] signed as it moves the savings: income adds (+), expenses
+/// ([out]) take away (−). Expenses below zero, savings grown with no income
+/// recorded, add to them.
+String _savingsPart(double amount, NumberFormat money, {bool out = false}) => '${(amount < 0) == out ? '+' : '−'}${money.format(amount.abs())}';
 
 /// A list's heading with its total on the right.
 class _SectionTitle extends StatelessWidget {

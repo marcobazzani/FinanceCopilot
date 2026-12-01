@@ -1332,4 +1332,95 @@ void main() {
       }
     });
   });
+
+  // On 8 March 2026, 300 come into the account with no income record to show
+  // for them: this month so far saves 180 (300 in, 120 at Conad) with no
+  // income, so its Expenses, income less savings, are −180: below zero.
+  group('a figure below zero', () {
+    Future<void> seedSavedWithNoIncome() async {
+      await seed();
+      final last =
+          await (h.db.select(h.db.transactions)
+                ..orderBy([(t) => OrderingTerm.desc(t.valueDate), (t) => OrderingTerm.desc(t.id)])
+                ..limit(1))
+              .getSingle();
+      final otherIncome = (await (h.db.select(h.db.categories)..where((c) => c.key.equals('otherIncome'))).getSingle()).id;
+      final day = DateTime(2026, 3, 8);
+      await h.db
+          .into(h.db.transactions)
+          .insert(
+            TransactionsCompanion.insert(
+              accountId: last.accountId,
+              operationDate: day,
+              valueDate: day,
+              amount: 300,
+              balanceAfter: Value(last.balanceAfter! + 300),
+              description: const Value('GIFT 2026-03-08'),
+              categoryId: Value(otherIncome),
+              merchantKey: const Value('GIFT'),
+              counterparty: const Value('Gift'),
+              entryKind: const Value(BankEntryKind.transfer),
+            ),
+          );
+    }
+
+    testWidgets('Savings: expenses below zero hang from a zero line inside the chart; as a section they add to the savings', (tester) async {
+      await seedSavedWithNoIncome();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await tap(tester, find.byKey(const Key('cfSavingsCard')));
+        expect(inKey('cfStatTotal', money.format(180)), findsOneWidget);
+        final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+        expect([for (final r in data.barGroups.single.barRods) r.toY], [0, -180], reason: 'nothing in, −180 of expenses');
+        expect(data.minY, lessThan(-180), reason: 'the bar ends inside the chart, not across the screen under it');
+        expect(data.maxY, greaterThan(0));
+        expect([for (final l in data.extraLinesData.horizontalLines) l.y], [0], reason: 'the zero line the bar hangs from');
+        expect(data.borderData.show, isFalse, reason: 'the bottom edge is no longer the zero');
+        // +0 of income and +180 of expenses below zero: the 180 saved.
+        expect(find.text('+${money.format(0)}'), findsOneWidget);
+        expect(find.text('+${money.format(180)}'), findsOneWidget);
+        expect(find.textContaining('−-'), findsNothing, reason: 'never a sign before a minus');
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('Expenses: a running total below zero stays inside its chart, over a zero line', (tester) async {
+      await seedSavedWithNoIncome();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        expect(spentChart(tester).data.minY, lessThan(-180), reason: 'the card\'s line too');
+        await tap(tester, find.byKey(const Key('cfExpensesCard')));
+        expect(inKey('cfStatTotal', money.format(-180)), findsOneWidget);
+        final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+        // 120 at Conad on the 5th, then 300 in on the 8th with no income: −180.
+        expect([for (final p in data.lineBarsData.last.spots) p.y], [0, 0, 0, 0, 120, 120, 120, -180, -180, -180]);
+        expect(data.minY, lessThan(-180));
+        expect(data.extraLinesData.horizontalLines.first.y, 0);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('nothing below zero: the chart starts at zero, its bottom edge, with no zero line across it', (tester) async {
+      await seed();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await tap(tester, find.byKey(const Key('cfSavingsCard')));
+        // This month so far: nothing in, 120 out.
+        final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+        expect([for (final r in data.barGroups.single.barRods) r.toY], [0, 120]);
+        expect(data.minY, 0);
+        expect(data.maxY, closeTo(120 * 1.15, 1e-9));
+        expect(data.extraLinesData.horizontalLines, isEmpty);
+        expect(data.borderData.show, isTrue, reason: 'the bottom edge is the zero');
+        expect(find.text('−${money.format(120)}'), findsOneWidget);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+  });
 }

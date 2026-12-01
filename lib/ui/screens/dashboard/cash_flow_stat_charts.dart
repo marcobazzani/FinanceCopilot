@@ -27,6 +27,21 @@ Color _goodColor(bool? good, ColorScheme scheme) => switch (good) {
 /// [value] as money, two decimals, for chart labels.
 String _amount(double value, String locale, String symbol) => fmt.currencyFormat(locale, symbol).format(value);
 
+/// The y range of a chart drawn from zero: from zero, or under the lowest of
+/// [values] when one is below it, to over the highest, [headroom] of the span
+/// past each end. A figure below zero — expenses, when savings grew with no
+/// income recorded — is drawn under the zero line, inside the chart: a range
+/// starting at zero would paint it over whatever lies below the chart.
+({double minY, double maxY}) _rangeFromZero(Iterable<double> values, {required double headroom}) {
+  final low = values.fold(0.0, min), high = values.fold(0.0, max);
+  if (high - low <= 0) return (minY: 0, maxY: 1);
+  final pad = (high - low) * headroom;
+  return (minY: low < 0 ? low - pad : 0, maxY: high + pad);
+}
+
+/// The line at zero, drawn when a chart's range goes below it.
+HorizontalLine _zeroLine(ColorScheme scheme) => HorizontalLine(y: 0, color: scheme.outlineVariant, strokeWidth: 1);
+
 /// A running total over the whole period, day 1 to its last: the period's
 /// own so far ([now], ending today on a dot) over the comparison period's
 /// ([before], grey). The line is green when the period does better than the
@@ -115,7 +130,7 @@ class _RunningChart extends ConsumerWidget {
     final b = [...?before?.take(days)];
     if (days < 1 || (now.isEmpty && b.isEmpty)) return const SizedBox.shrink();
     final color = _goodColor(good, scheme);
-    final top = [...now, ...b].fold(0.0, max);
+    final range = _rangeFromZero([...now, ...b], headroom: 0.12);
     final labels = {for (final t in ticks) t.x: t.label};
     List<FlSpot> spots(List<double> values) => [for (final (i, v) in values.indexed) FlSpot(i + 1.0, v)];
     final last = now.isEmpty ? null : FlSpot(now.length.toDouble(), now.last);
@@ -127,8 +142,8 @@ class _RunningChart extends ConsumerWidget {
       LineChartData(
         minX: 1,
         maxX: max(2, days).toDouble(),
-        minY: 0,
-        maxY: top <= 0 ? 1 : top * 1.12,
+        minY: range.minY,
+        maxY: range.maxY,
         gridData: FlGridData(
           show: detailed,
           drawHorizontalLine: false,
@@ -150,6 +165,7 @@ class _RunningChart extends ConsumerWidget {
         ),
         extraLinesData: ExtraLinesData(
           horizontalLines: [
+            if (range.minY < 0) _zeroLine(scheme),
             // Where each line ends, labelled at the right: the higher one above
             // its height, the lower one under it, so the two never overlap.
             if (detailed && last != null)
@@ -242,10 +258,11 @@ class _RunningChart extends ConsumerWidget {
 /// full colour, the others muted.
 typedef _Bar = ({String label, double a, double? b, bool highlight});
 
-/// Labelled bars, the parts of a period. The tallest bar's amount sits top
-/// right, never in privacy mode. Tapping anywhere in a bar's column hands its
-/// index to [onTap]; [average] draws a dashed line at that height, labelled
-/// (not in privacy mode).
+/// Labelled bars, the parts of a period, from zero: a value below zero hangs
+/// under a zero line. The tallest bar's amount sits top right, never in
+/// privacy mode. Tapping anywhere in a bar's column hands its index to
+/// [onTap]; [average] draws a dashed line at that height, labelled (not in
+/// privacy mode).
 class _BarsChart extends ConsumerWidget {
   final List<_Bar> bars;
 
@@ -262,24 +279,33 @@ class _BarsChart extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final isPrivate = ref.watch(privacyModeProvider);
     if (bars.isEmpty) return const SizedBox.shrink();
-    final top = [for (final b in bars) max(b.a, b.b ?? 0), ?average].fold(0.0, max);
+    final values = [
+      for (final b in bars) ...[b.a, ?b.b],
+      ?average,
+    ];
+    final top = values.fold(0.0, max);
+    final range = _rangeFromZero(values, headroom: 0.15);
     final paired = bars.any((b) => b.b != null);
     final count = bars.length;
     final width = (paired ? 0.55 : 1.0) * (count <= 6 ? 30.0 : (count <= 12 ? 18.0 : 8.0));
     BarChartRodData rod(double v, Color c, bool highlight) {
       final shade = highlight ? c : c.withValues(alpha: 0.35);
+      // A bar below zero grows down from it: rounded, and in full colour, at
+      // its far end, as a bar above zero.
+      final down = v < 0;
+      final corner = Radius.circular(min(8, width / 2));
       return BarChartRodData(
         toY: v,
         width: width,
         gradient: LinearGradient(
-          begin: Alignment.bottomCenter,
-          end: Alignment.topCenter,
+          begin: down ? Alignment.topCenter : Alignment.bottomCenter,
+          end: down ? Alignment.bottomCenter : Alignment.topCenter,
           colors: [
             shade.withValues(alpha: shade.a * 0.7),
             shade,
           ],
         ),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(min(8, width / 2))),
+        borderRadius: down ? BorderRadius.vertical(bottom: corner) : BorderRadius.vertical(top: corner),
       );
     }
 
@@ -289,18 +315,20 @@ class _BarsChart extends ConsumerWidget {
           duration: const Duration(milliseconds: 350),
           curve: Curves.easeOutCubic,
           BarChartData(
-            maxY: top <= 0 ? 1 : top * 1.15,
-            minY: 0,
+            maxY: range.maxY,
+            minY: range.minY,
             alignment: BarChartAlignment.spaceAround,
             gridData: const FlGridData(show: false),
+            // The bars' zero: the bottom edge, or a line across when a bar goes below it.
             borderData: FlBorderData(
-              show: true,
+              show: range.minY >= 0,
               border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
             ),
             // A tapped column selects its bar instead (see [onTap]).
             barTouchData: BarTouchData(enabled: false),
             extraLinesData: ExtraLinesData(
               horizontalLines: [
+                if (range.minY < 0) _zeroLine(scheme),
                 if (average case final avg?)
                   HorizontalLine(
                     y: avg,
