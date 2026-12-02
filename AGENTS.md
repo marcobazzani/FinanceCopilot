@@ -115,15 +115,23 @@ The script writes the last `-Tail` lines to `C:\fc_applog.txt` and appends `READ
 - NEVER add `Co-Authored-By:` lines to commits. Not under any circumstances, not for any reason. No exceptions.
 - **Use `develop` branch for testing/exchanging code** (e.g. syncing with Windows VM). Never push to `main` unless the user explicitly confirms. Push to `develop` freely for testing.
 - Only bump `appVersion` in `lib/version.dart` when releasing on `main`, not on develop/feature branches.
-- **NEVER commit or push until ALL test suites have passed. No exceptions.**
+- **NEVER commit or push code until ALL test suites have passed.** The one exception is a commit that touches no code at all (see "Non-code commits" below).
 - **NEVER run git add/commit/push while tests are still running.** Wait for all test results first.
-- Before every commit, run ALL of these and verify green:
+- Before every commit that touches code, run ALL of these and verify green:
   1. `dart fix --apply && dart analyze lib/ test/ integration_test/` -- zero warnings/infos allowed
   2. `flutter test --dart-define=DB_FILE_NAME=finance_copilot_test.db` -- all unit tests must pass. ALWAYS pass this define: 3 test files (`test/google_drive_sync_*_test.dart`) silently SKIP without it (CI always sets it, so a baseline-looking local run that omits it undercounts true coverage by several points — this is not optional).
   3. `flutter test integration_test/all_tests.dart -d macos --dart-define=DB_FILE_NAME=finance_copilot_test.db` -- all integration tests must pass. ALWAYS pass `_test.db`; integration tests delete that DB file, and using `finance_copilot_dev.db` will wipe local dev data. CI also passes `--dart-define=SLOW_TESTS=true` (longer settle margins for its slower/shared runners); verified locally it changes coverage by <0.1 point (noise), so skip it here — it would only slow the run down.
   4. `flutter test integration_test/live_data_fetch_test.dart -d macos --dart-define=DB_FILE_NAME=finance_copilot_test.db` -- live data fetch test must pass
   5. Coverage gate (same as CI): `flutter test --coverage --dart-define=DB_FILE_NAME=finance_copilot_test.db`, run the integration suite of step 3 with `--coverage --coverage-path=coverage/lcov.integration.info`, then `tool/check_coverage.sh`. It merges both reports; line coverage of `lib/` (generated `*.g.dart`, `l10n/app_strings.dart` and `database/tables.dart` declarations excluded) must not drop below `tool/coverage_baseline.txt`. When it goes up, run `tool/check_coverage.sh --update` and commit the new baseline with the change.
-  6. NEVER commit with known failing tests. NEVER skip any test suite.
+  6. NEVER commit code with known failing tests. NEVER skip any test suite on a commit that touches code.
+- **Non-code commits skip steps 1–5.** A commit whose every file is one that no build or test reads runs none of the suites above. Those files are:
+  - Documentation: `README.md`, `AGENTS.md`, `JOURNEY.md`, `CHECK_LATER.md`, `LICENSE`, and the website (`docs/`, `_includes/`, `CNAME`).
+  - CI and repository automation: everything under `.github/` (workflows, issue templates).
+  - Agent tooling config: `opencode.json`, `.opencode/`, `.claude/`.
+
+  Everything else is code, and the full list above applies: `lib/`, `test/`, `integration_test/`, `tool/` (the gate's own scripts and the coverage baseline), `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `dart_test.yaml`, `.flutter-version`, `.java-version`, `.metadata`, `assets/`, `PortfolioModels/`, `scripts/`, and the platform folders (`android/`, `ios/`, `macos/`, `windows/`, `linux/`). One code file in the commit means the full gate. When in doubt, a file is code.
+
+  Decide from what is staged: `git diff --cached --name-only`. A workflow change is still checked, just not by the local suites. Parse every touched YAML file (`python3 -c "import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" <files>`), push, then watch the run (`gh run watch <run-id> --exit-status`): CI is where a workflow change is tested.
 
 ## Releasing a new version
 
