@@ -55,6 +55,14 @@ final convertedAccountStatsProvider = FutureProvider<Map<int, double?>>((ref) as
   return result;
 });
 
+/// The All accounts total: the balances of the active accounts in the base
+/// currency. An inactive account is left out, as History leaves it out.
+final activeAccountsTotalProvider = FutureProvider<BalancesSum>((ref) async {
+  final accounts = await ref.watch(accountsProvider.future);
+  final converted = await ref.watch(convertedAccountStatsProvider.future);
+  return sumOfBalances(accounts.where((a) => a.isActive), converted);
+});
+
 /// Asset stats with totalInvested converted to base currency.
 ///
 /// Same semantic as [AssetStats.totalInvested] — moving-average cost basis

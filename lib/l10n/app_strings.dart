@@ -552,6 +552,15 @@ class AppStrings {
       _it ? 'Nessun evento nel periodo: il valore è cambiato con il prezzo.' : 'No events in the period: the value moved with the price.';
   String since(String d) => _it ? 'Dal $d' : 'Since $d';
   String lastRecord(String d) => _it ? 'Ultimo record $d' : 'Last record $d';
+  String accountCount(int n) => _it ? (n == 1 ? '1 conto' : '$n conti') : (n == 1 ? '1 account' : '$n accounts');
+  String accountsTotalExcluded(int n) => _it
+      ? (n == 1 ? '1 conto senza saldo o tasso di cambio escluso dal totale' : '$n conti senza saldo o tasso di cambio esclusi dal totale')
+      : (n == 1
+            ? '1 account without a balance or an exchange rate left out of the total'
+            : '$n accounts without a balance or an exchange rate left out of the total');
+  String inactiveAccounts(int n) => _it ? 'Inattivi ($n)' : 'Inactive ($n)';
+  String get accountFilterTitle => _it ? 'Conti' : 'Accounts';
+  String openAccount(String name) => _it ? 'Apri $name' : 'Open $name';
 
   // ── Account Detail ───────────────────────────────────────
   String get tooltipRecalcBalance => _it ? 'Ricalcola saldo' : 'Recalculate Balance';

@@ -19,6 +19,7 @@ import 'package:finance_copilot/services/classification/rule_service.dart';
 import 'package:finance_copilot/services/classification/rule_transfer_service.dart';
 import 'package:finance_copilot/services/classification/transaction_classifier_service.dart';
 import 'package:finance_copilot/services/domain/account_service.dart';
+import 'package:finance_copilot/services/domain/accounts_total.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/asset_event_service.dart';
 import 'package:finance_copilot/services/domain/asset_service.dart';

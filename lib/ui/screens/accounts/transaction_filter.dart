@@ -148,6 +148,9 @@ class TransactionFilter {
   /// Empty = no category restriction.
   final Set<int?> categoryIds;
 
+  /// Account ids to show, in the All accounts view. Empty = every account.
+  final Set<int> accountIds;
+
   const TransactionFilter({
     this.includeKinds = const {},
     this.excludeKinds = const {},
@@ -156,6 +159,7 @@ class TransactionFilter {
     this.containsText = '',
     this.excludesText = '',
     this.categoryIds = const {},
+    this.accountIds = const {},
   });
 
   static const TransactionFilter none = TransactionFilter();
@@ -164,9 +168,16 @@ class TransactionFilter {
   /// restriction is set. Text is matched separately, pre-collapse, over the
   /// raw transactions.
   bool get hasRowFilter =>
-      includeKinds.isNotEmpty || excludeKinds.isNotEmpty || !dateRange.isEmpty || !amountRange.isEmpty || categoryIds.isNotEmpty;
+      includeKinds.isNotEmpty ||
+      excludeKinds.isNotEmpty ||
+      !dateRange.isEmpty ||
+      !amountRange.isEmpty ||
+      categoryIds.isNotEmpty ||
+      accountIds.isNotEmpty;
 
   bool get hasCategoryFilter => categoryIds.isNotEmpty;
+
+  bool get hasAccountFilter => accountIds.isNotEmpty;
 
   bool get hasTextFilter => containsText.isNotEmpty || excludesText.isNotEmpty;
 
@@ -181,7 +192,8 @@ class TransactionFilter {
       (amountRange.isEmpty ? 0 : 1) +
       (containsText.isEmpty ? 0 : 1) +
       (excludesText.isEmpty ? 0 : 1) +
-      (categoryIds.isEmpty ? 0 : 1);
+      (categoryIds.isEmpty ? 0 : 1) +
+      (accountIds.isEmpty ? 0 : 1);
 
   TransactionFilter copyWith({
     Set<EntryKind>? includeKinds,
@@ -191,6 +203,7 @@ class TransactionFilter {
     String? containsText,
     String? excludesText,
     Set<int?>? categoryIds,
+    Set<int>? accountIds,
   }) {
     return TransactionFilter(
       includeKinds: includeKinds ?? this.includeKinds,
@@ -200,6 +213,7 @@ class TransactionFilter {
       containsText: containsText ?? this.containsText,
       excludesText: excludesText ?? this.excludesText,
       categoryIds: categoryIds ?? this.categoryIds,
+      accountIds: accountIds ?? this.accountIds,
     );
   }
 
@@ -210,9 +224,20 @@ class TransactionFilter {
     return copyWith(categoryIds: next);
   }
 
+  /// Toggle one account in the account set.
+  TransactionFilter toggleAccount(int id) {
+    final next = Set<int>.of(accountIds);
+    if (!next.remove(id)) next.add(id);
+    return copyWith(accountIds: next);
+  }
+
   /// Category test for a real transaction row. Passes when no category
   /// restriction is set or the row's category (null = uncategorized) is in it.
   bool matchesCategory(int? categoryId) => categoryIds.isEmpty || categoryIds.contains(categoryId);
+
+  /// Account test: passes when no account is picked, or when one of [ids] is
+  /// picked. A row that spans two accounts passes with either of its legs.
+  bool matchesAccounts(Iterable<int> ids) => accountIds.isEmpty || ids.any(accountIds.contains);
 
   KindSel kindSel(EntryKind kind) {
     if (includeKinds.contains(kind)) return KindSel.include;

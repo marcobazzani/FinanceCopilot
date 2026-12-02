@@ -12,8 +12,10 @@ import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerRole, ledgerDayKey;
 import 'package:finance_copilot/services/domain/entry_pairing.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
+import 'package:finance_copilot/services/domain/accounts_total.dart';
 import 'package:finance_copilot/services/import/stored_import_data.dart';
 import 'package:finance_copilot/ui/screens/accounts/transaction_filter.dart';
+import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show currencySymbol;
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
 import 'package:finance_copilot/utils/logger.dart';
 import 'package:finance_copilot/ui/screens/import/import_screen.dart';
@@ -24,6 +26,7 @@ import 'package:finance_copilot/ui/screens/classification/transaction_classify_c
 import 'package:finance_copilot/ui/widgets/category_ui.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/ui/widgets/empty_state.dart';
+import 'package:finance_copilot/ui/widgets/footnote.dart';
 import 'package:finance_copilot/ui/widgets/global_app_bar_actions.dart';
 import 'package:finance_copilot/ui/widgets/income_split_dialog.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
@@ -143,6 +146,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
             for (final a in (accounts ?? const <Account>[])) a.id: a.name,
           }
         : const <int, String>{};
+    // The accounts by id: an All-accounts row opens its account.
+    final accountById = {for (final a in (accounts ?? const <Account>[])) a.id: a};
+    // The balances in the base currency (null until loaded) and the base
+    // currency itself, for the All-accounts total.
+    final converted = _isReadOnly ? ref.watch(convertedAccountStatsProvider).value : null;
+    final baseCurrency = _isReadOnly ? ref.watch(baseCurrencyProvider).value : null;
 
     // Adjustment inputs (extraordinary events). Used in BOTH views: anchor /
     // reimbursement / financed adjustments are tied to real transactions
@@ -158,9 +167,10 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     return ListenableBuilder(
       listenable: _selection,
       builder: (lbCtx, _) {
-        // Ids eligible for selection ("select all" in the action bar). Only
-        // meaningful in single-account view (read-only mode has no selection).
-        // Derived from the SAME composed entry list that drives the rendered
+        // Ids eligible for selection ("select all" in the action bar). In the
+        // single account a row is selected to delete or classify it; in All
+        // accounts only to classify it. Derived from the SAME composed entry
+        // list that drives the rendered
         // list, so selection never includes hidden or collapsed rows. Only
         // standalone transaction rows render as selectable items.
         List<int> visibleIds = const [];
@@ -259,6 +269,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                   showAdjustment: (adjInputs?.events.isNotEmpty ?? false),
                   locale: locale,
                   s: s,
+                  accounts: _isReadOnly ? (accounts ?? const <Account>[]) : const <Account>[],
                   categories: ref.watch(categoriesProvider).value ?? const [],
                   uncategorizedCount: ref.watch(classificationProgressProvider(_scopeAccountId)).value?.uncategorized ?? 0,
                   onReviewUncategorized: () => Navigator.push(
@@ -359,6 +370,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                               rowAmtFmt: rowAmtFmt,
                               dateFmt: dateFmt,
                               accountNameById: accountNameById,
+                              accountById: accountById,
                               categoriesById: categoriesById,
                               roles: roles,
                               s: s,
@@ -418,16 +430,46 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                 data: (transactions) {
                   if (transactions.isEmpty) return const SizedBox();
                   if (_isReadOnly) {
-                    // Mixed-currency union — balance is meaningless. Show count only.
+                    // The balances of the accounts in view, in the base currency:
+                    // the picked accounts, or every active one. An account whose
+                    // balance cannot be converted is left out and counted.
+                    final all = accounts ?? const <Account>[];
+                    final picked = _filter.accountIds;
+                    final scope = picked.isEmpty ? all.where((a) => a.isActive) : all.where((a) => picked.contains(a.id));
+                    final sum = converted == null ? null : sumOfBalances(scope, converted);
+                    final money = baseCurrency == null ? null : fmt.currencyFormat(locale, currencySymbol(baseCurrency));
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: Theme.of(context).colorScheme.surfaceContainerHighest,
                         border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
                       ),
-                      child: Text(
-                        s.transactionCount(transactions.length),
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(s.transactionCount(transactions.length), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                              if (sum != null && money != null && sum.counted > 0)
+                                PrivacyText(
+                                  '${s.balance}: ${money.format(sum.total)}',
+                                  key: const Key('allAccountsLedgerTotal'),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    color: sum.total >= 0 ? Colors.green.shade700 : Colors.red.shade700,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (sum != null && sum.excluded > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Footnote(s.accountsTotalExcluded(sum.excluded), key: const Key('allAccountsLedgerExcluded')),
+                            ),
+                        ],
                       ),
                     );
                   }
@@ -469,11 +511,13 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               ),
             ],
           ),
-          bottomNavigationBar: (!_isReadOnly && _selection.active)
+          bottomNavigationBar: _selection.active
               ? SelectionActionBar<int>(
                   controller: _selection,
                   visibleIds: visibleIds,
-                  onDelete: (ids) => ref.read(transactionServiceProvider).deleteMany(ids.toList()),
+                  // Deleting a row stays on its account's own screen; All accounts
+                  // only sets categories.
+                  onDelete: _isReadOnly ? null : (ids) => ref.read(transactionServiceProvider).deleteMany(ids.toList()),
                   extraActions: [
                     IconButton(
                       key: const Key('bulkSetCategory'),

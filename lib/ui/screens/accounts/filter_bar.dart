@@ -28,6 +28,10 @@ class _LedgerFilterBar extends StatelessWidget {
   /// is resolved by the caller). Empty = category section hidden.
   final List<Category> categories;
 
+  /// Accounts offered in the sheet (All accounts only). Shown when there are
+  /// several; empty = account section hidden.
+  final List<Account> accounts;
+
   /// Uncategorized rows in this ledger (for the "Uncategorized (N)" chip).
   final int uncategorizedCount;
 
@@ -42,6 +46,7 @@ class _LedgerFilterBar extends StatelessWidget {
     required this.locale,
     required this.s,
     this.categories = const [],
+    this.accounts = const [],
     this.uncategorizedCount = 0,
     this.onReviewUncategorized,
   });
@@ -76,6 +81,7 @@ class _LedgerFilterBar extends StatelessWidget {
         locale: locale,
         s: s,
         categories: categories,
+        accounts: accounts,
         uncategorizedCount: uncategorizedCount,
         onReviewUncategorized: onReviewUncategorized,
       ),
@@ -88,6 +94,8 @@ class _LedgerFilterBar extends StatelessWidget {
     final c = categories.where((c) => c.id == id).firstOrNull;
     return c == null ? s.uncategorized : categoryLabel(c, s);
   }
+
+  String _accountLabel(int id) => accounts.where((a) => a.id == id).firstOrNull?.name ?? '#$id';
 
   @override
   Widget build(BuildContext context) {
@@ -118,6 +126,7 @@ class _LedgerFilterBar extends StatelessWidget {
                     filter: filter,
                     kindLabel: _kindLabel,
                     categoryLabel: _categoryLabel,
+                    accountLabel: _accountLabel,
                     locale: locale,
                     s: s,
                     onChanged: onChanged,
@@ -144,6 +153,7 @@ class _ActiveFilterPills extends StatelessWidget {
   final TransactionFilter filter;
   final String Function(EntryKind) kindLabel;
   final String Function(int?) categoryLabel;
+  final String Function(int) accountLabel;
   final String locale;
   final AppStrings s;
   final ValueChanged<TransactionFilter> onChanged;
@@ -152,6 +162,7 @@ class _ActiveFilterPills extends StatelessWidget {
     required this.filter,
     required this.kindLabel,
     required this.categoryLabel,
+    required this.accountLabel,
     required this.locale,
     required this.s,
     required this.onChanged,
@@ -202,6 +213,9 @@ class _ActiveFilterPills extends StatelessWidget {
     for (final id in filter.categoryIds) {
       add(categoryLabel(id), () => onChanged(filter.toggleCategory(id)));
     }
+    for (final id in filter.accountIds) {
+      add(accountLabel(id), () => onChanged(filter.toggleAccount(id)));
+    }
 
     pills.add(
       ActionChip(
@@ -224,8 +238,9 @@ class _ActiveFilterPills extends StatelessWidget {
 
 /// The structured filter editor, shown as a modal bottom sheet. Holds a local
 /// draft that is committed only on "Apply" (so partial edits don't churn the
-/// list behind the sheet). Sections: Type (Show only / Hide per kind), Date,
-/// Amount (inside/outside range), and Text (contains / doesn't contain).
+/// list behind the sheet). Sections: Type (Show only / Hide per kind),
+/// Category, Accounts (several accounts only), Date, Amount (inside/outside
+/// range), and Text (contains / doesn't contain).
 class _FilterSheet extends StatefulWidget {
   final TransactionFilter initial;
   final List<EntryKind> kinds;
@@ -233,6 +248,7 @@ class _FilterSheet extends StatefulWidget {
   final String locale;
   final AppStrings s;
   final List<Category> categories;
+  final List<Account> accounts;
   final int uncategorizedCount;
   final VoidCallback? onReviewUncategorized;
 
@@ -243,6 +259,7 @@ class _FilterSheet extends StatefulWidget {
     required this.locale,
     required this.s,
     this.categories = const [],
+    this.accounts = const [],
     this.uncategorizedCount = 0,
     this.onReviewUncategorized,
   });
@@ -348,6 +365,24 @@ class _FilterSheetState extends State<_FilterSheet> {
     );
   }
 
+  Widget _accountGroup() {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final a in widget.accounts)
+          FilterChip(
+            key: ValueKey('accountChip_${a.id}'),
+            avatar: const Icon(Icons.account_balance, size: 16),
+            label: Text(a.name),
+            selected: _draft.accountIds.contains(a.id),
+            onSelected: (_) => setState(() => _draft = _draft.toggleAccount(a.id)),
+            visualDensity: VisualDensity.compact,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.s;
@@ -417,6 +452,14 @@ class _FilterSheetState extends State<_FilterSheet> {
                     ),
                     const SizedBox(height: 6),
                     _categoryGroup(),
+                    const Divider(height: 28),
+                  ],
+
+                  // ── Account ──
+                  if (widget.accounts.length > 1) ...[
+                    Text(s.accountFilterTitle, style: sectionStyle),
+                    const SizedBox(height: 6),
+                    _accountGroup(),
                     const Divider(height: 28),
                   ],
 

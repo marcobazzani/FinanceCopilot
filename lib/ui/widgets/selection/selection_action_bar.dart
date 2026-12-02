@@ -21,8 +21,9 @@ class SelectionActionBar<T> extends ConsumerWidget {
   final List<T> visibleIds;
 
   /// Async bulk-delete callback. Called only after the user confirms the
-  /// dialog. On success, the controller is cleared automatically.
-  final Future<void> Function(Set<T> ids) onDelete;
+  /// dialog. On success, the controller is cleared automatically. Null: the
+  /// bar has no delete button (a view that only edits the selection).
+  final Future<void> Function(Set<T> ids)? onDelete;
 
   /// Optional screen-specific actions rendered before the delete button
   /// (e.g. "Set category" on a transaction ledger).
@@ -32,7 +33,7 @@ class SelectionActionBar<T> extends ConsumerWidget {
     super.key,
     required this.controller,
     required this.visibleIds,
-    required this.onDelete,
+    this.onDelete,
     this.extraActions = const [],
   });
 
@@ -84,11 +85,12 @@ class SelectionActionBar<T> extends ConsumerWidget {
                   ),
                   const SizedBox(width: 4),
                   ...extraActions,
-                  IconButton(
-                    icon: Icon(Icons.delete, color: theme.colorScheme.error),
-                    tooltip: s.delete,
-                    onPressed: count == 0 ? null : () => _confirmAndDelete(ctx, s),
-                  ),
+                  if (onDelete != null)
+                    IconButton(
+                      icon: Icon(Icons.delete, color: theme.colorScheme.error),
+                      tooltip: s.delete,
+                      onPressed: count == 0 ? null : () => _confirmAndDelete(ctx, s),
+                    ),
                 ],
               ),
             ),
@@ -113,7 +115,7 @@ class SelectionActionBar<T> extends ConsumerWidget {
 
     if (!confirmed) return;
 
-    await onDelete(ids);
+    await onDelete!(ids);
     controller.clear();
   }
 }

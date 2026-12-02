@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/services/domain/account_service.dart';
+import 'package:finance_copilot/services/domain/accounts_total.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/utils/dialogs.dart';
@@ -15,6 +16,7 @@ import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show
 import 'package:finance_copilot/ui/screens/accounts/income_screen.dart';
 import 'package:finance_copilot/ui/screens/classification/categories_rules_screen.dart';
 import 'package:finance_copilot/ui/widgets/empty_state.dart';
+import 'package:finance_copilot/ui/widgets/footnote.dart';
 import 'package:finance_copilot/ui/widgets/global_app_bar_actions.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
@@ -99,6 +101,7 @@ class _AccountsListTab extends ConsumerStatefulWidget {
 
 class _AccountsListTabState extends ConsumerState<_AccountsListTab> {
   final _selection = SelectionController<int>();
+  bool _inactiveOpen = false;
 
   @override
   void dispose() {
@@ -119,18 +122,16 @@ class _AccountsListTabState extends ConsumerState<_AccountsListTab> {
     return ListenableBuilder(
       listenable: _selection,
       builder: (lbCtx, _) {
-        // Build the id list in rendered order: grouped by intermediary, then
-        // unassigned last. This matches what _buildGroup actually displays
-        // and is what range-select on long-press needs.
+        // The list as it is drawn: each bank's active accounts, then the
+        // inactive ones. The ids follow that order, so range-select on
+        // long-press follows the screen; the accounts of a closed section are
+        // not selectable, so Select all cannot reach them.
         final accounts = accountsAsync.value ?? const <Account>[];
         final intermediaries = intermediariesAsync.value ?? const <Intermediary>[];
-        final grouping = <int?, List<int>>{};
-        for (final a in accounts) {
-          (grouping[a.intermediaryId] ??= []).add(a.id);
-        }
+        final sections = _sections(accounts, intermediaries);
         final allAccountIds = <int>[
-          for (final i in intermediaries) ...?grouping[i.id],
-          ...?grouping[null],
+          for (final g in sections.groups) ...g.accounts.map((a) => a.id),
+          if (_inactiveOpen) ...sections.inactive.map((a) => a.id),
         ];
         _selection.setOrderedIds(allAccountIds);
         return Scaffold(
@@ -146,38 +147,36 @@ class _AccountsListTabState extends ConsumerState<_AccountsListTab> {
               }
 
               final stats = statsAsync.value ?? {};
-              final intermediaries = intermediariesAsync.value ?? [];
-
-              // Group accounts by intermediaryId
-              final grouped = <int?, List<Account>>{};
-              for (final account in accounts) {
-                (grouped[account.intermediaryId] ??= []).add(account);
-              }
-
-              // Show ALL intermediaries (even empty ones) + unassigned
-              final groupOrder = <int?>[
-                ...intermediaries.map((i) => i.id),
-                null, // always show unassigned
-              ];
 
               return MobilePullToRefresh(
                 child: ListView(
                   padding: const EdgeInsets.only(bottom: 80),
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
-                    _AllAccountsTile(label: s.allAccounts, total: accounts.length),
-                    for (final groupId in groupOrder)
-                      if (grouped[groupId]?.isNotEmpty ?? false)
-                        _buildGroup(
-                          context,
-                          groupId == null ? null : intermediaries.firstWhere((i) => i.id == groupId),
-                          grouped[groupId] ?? [],
-                          stats,
-                          convertedStats,
-                          baseCurrency,
-                          locale,
-                          intermediaries,
-                        ),
+                    const _AllAccountsCard(),
+                    for (final g in sections.groups)
+                      _buildGroup(context, g.bank, g.accounts, stats, convertedStats, baseCurrency, locale, intermediaries),
+                    if (sections.inactive.isNotEmpty)
+                      ExpansionTile(
+                        key: const Key('accountsInactiveTile'),
+                        title: Text(s.inactiveAccounts(sections.inactive.length), style: const TextStyle(fontWeight: FontWeight.w600)),
+                        initiallyExpanded: _inactiveOpen,
+                        onExpansionChanged: (open) => setState(() => _inactiveOpen = open),
+                        children: [
+                          for (final a in sections.inactive)
+                            _accountRow(
+                              context,
+                              a,
+                              stats: stats,
+                              convertedStats: convertedStats,
+                              baseCurrency: baseCurrency,
+                              locale: locale,
+                              intermediaries: intermediaries,
+                              indent: false,
+                              bankName: intermediaries.where((i) => i.id == a.intermediaryId).firstOrNull?.name,
+                            ),
+                        ],
+                      ),
                   ],
                 ),
               );
@@ -225,70 +224,176 @@ class _AccountsListTabState extends ConsumerState<_AccountsListTab> {
     String locale,
     List<Intermediary> intermediaries,
   ) {
+    // A bank with several accounts shows their subtotal, only when every one
+    // of them has a balance in the base currency: never a partial sum.
+    final sum = sumOfBalances(accounts, convertedStats);
+    final subtotal = accounts.length > 1 && sum.counted > 0 && sum.excluded == 0 ? sum.total : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        IntermediaryGroupHeader(intermediary: intermediary, count: accounts.length),
-        ...accounts.map((account) {
-          return SelectableItem<int>(
-            key: ValueKey(account.id),
-            controller: _selection,
-            id: account.id,
-            child: SwipeToDelete.custom(
-              key: ValueKey('dismiss_account_${account.id}'),
-              confirmAndDelete: () => confirmAndDeleteAccount(context, ref, account),
-              child: _AccountTile(
-                account: account,
-                stats: stats[account.id],
-                convertedBalance: convertedStats[account.id],
-                baseCurrency: baseCurrency,
-                locale: locale,
-                intermediaries: intermediaries,
-                onMove: (newId) => ref.read(intermediaryServiceProvider).moveAccount(account.id, newId),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => AccountDetailScreen(account: account),
+        IntermediaryGroupHeader(
+          intermediary: intermediary,
+          count: accounts.length,
+          trailing: subtotal == null
+              ? null
+              : Padding(
+                  // Clears the move menu of the rows below, so the subtotal sits
+                  // over their balances.
+                  padding: const EdgeInsets.only(right: 40),
+                  child: PrivacyText(
+                    fmt.currencyFormat(locale, currencySymbol(baseCurrency)).format(subtotal),
+                    key: ValueKey('groupSubtotal:${intermediary?.id}'),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
-              ),
-            ),
-          );
-        }),
+        ),
+        for (final account in accounts)
+          _accountRow(
+            context,
+            account,
+            stats: stats,
+            convertedStats: convertedStats,
+            baseCurrency: baseCurrency,
+            locale: locale,
+            intermediaries: intermediaries,
+          ),
         const Divider(height: 1),
       ],
+    );
+  }
+
+  /// One account of a list: its row, which selects, and swipes to delete.
+  Widget _accountRow(
+    BuildContext context,
+    Account account, {
+    required Map<int, AccountStats> stats,
+    required Map<int, double?> convertedStats,
+    required String baseCurrency,
+    required String locale,
+    required List<Intermediary> intermediaries,
+    bool indent = true,
+    String? bankName,
+  }) {
+    return SelectableItem<int>(
+      key: ValueKey(account.id),
+      controller: _selection,
+      id: account.id,
+      child: SwipeToDelete.custom(
+        key: ValueKey('dismiss_account_${account.id}'),
+        confirmAndDelete: () => confirmAndDeleteAccount(context, ref, account),
+        child: _AccountTile(
+          account: account,
+          stats: stats[account.id],
+          convertedBalance: convertedStats[account.id],
+          baseCurrency: baseCurrency,
+          locale: locale,
+          intermediaries: intermediaries,
+          indent: indent,
+          bankName: bankName,
+          onMove: (newId) => ref.read(intermediaryServiceProvider).moveAccount(account.id, newId),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => AccountDetailScreen(account: account),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The list as it is drawn: the active accounts by bank, the banks in their
+  /// order and the unassigned last; then the inactive accounts.
+  ({List<_AccountSection> groups, List<Account> inactive}) _sections(List<Account> accounts, List<Intermediary> intermediaries) {
+    final byBank = <int?, List<Account>>{};
+    for (final a in accounts.where((a) => a.isActive)) {
+      (byBank[a.intermediaryId] ??= []).add(a);
+    }
+    return (
+      groups: [
+        for (final i in intermediaries)
+          if (byBank[i.id] case final list?) (bank: i, accounts: list),
+        if (byBank[null] case final list?) (bank: null, accounts: list),
+      ],
+      inactive: accounts.where((a) => !a.isActive).toList(),
     );
   }
 
   Future<void> _showManageIntermediariesDialog(BuildContext context) => showManageIntermediariesDialog(context, ref);
 }
 
-/// Virtual top-level "All accounts" entry. Pinned at the top of the list.
-/// Tapping pushes [AccountDetailScreen] in read-only mode showing the union
-/// of every account's transactions.
-class _AllAccountsTile extends ConsumerWidget {
-  final String label;
-  final int total;
-  const _AllAccountsTile({required this.label, required this.total});
+/// A bank's active accounts: the bank, or null for the unassigned ones.
+typedef _AccountSection = ({Intermediary? bank, List<Account> accounts});
+
+/// The top of the Accounts list: the balance of the active accounts in the
+/// base currency, how many they are and the latest record among them. Tapping
+/// it opens the merged ledger of every account.
+class _AllAccountsCard extends ConsumerWidget {
+  const _AllAccountsCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(appStringsProvider);
+    final theme = Theme.of(context);
+    final onCard = theme.colorScheme.onPrimaryContainer;
+    final locale = ref.watch(appLocaleProvider).value ?? Platform.localeName;
+    final base = ref.watch(baseCurrencyProvider).value;
+    final sum = ref.watch(activeAccountsTotalProvider).value;
+    final accounts = ref.watch(accountsProvider).value ?? const <Account>[];
+    final stats = ref.watch(accountStatsProvider).value ?? const <int, AccountStats>{};
+    final active = accounts.where((a) => a.isActive).toList();
+    DateTime? last;
+    for (final a in active) {
+      final d = stats[a.id]?.lastDate;
+      if (d != null && (last == null || d.isAfter(last))) last = d;
+    }
+    final money = base == null ? null : fmt.currencyFormat(locale, currencySymbol(base));
     return Card(
-      margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-      child: ListTile(
-        leading: const Icon(Icons.account_tree_outlined),
-        title: Text(
-          label,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        subtitle: Text('$total'),
-        trailing: const Icon(Icons.chevron_right),
+      key: const Key('allAccountsCard'),
+      margin: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+      color: theme.colorScheme.primaryContainer,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => AccountDetailScreen(account: buildAllAccountsVirtual(label)),
+          MaterialPageRoute(builder: (_) => AccountDetailScreen(account: buildAllAccountsVirtual(s.allAccounts))),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.account_tree, color: onCard),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      s.allAccounts,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600, color: onCard),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, color: onCard),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (sum != null && money != null)
+                PrivacyText(
+                  sum.counted == 0 ? '—' : money.format(sum.total),
+                  key: const Key('allAccountsTotal'),
+                  style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700, color: onCard),
+                ),
+              const SizedBox(height: 4),
+              Text(
+                [s.accountCount(active.length), if (last != null) s.lastRecord(fmt.monthYearFormat(locale).format(last))].join('  ·  '),
+                key: const Key('allAccountsSummary'),
+                style: theme.textTheme.bodyMedium?.copyWith(color: onCard),
+              ),
+              if (sum != null && sum.excluded > 0) ...[
+                const SizedBox(height: 4),
+                Footnote(s.accountsTotalExcluded(sum.excluded), key: const Key('allAccountsExcludedNote')),
+              ],
+            ],
           ),
         ),
       ),
@@ -306,6 +411,12 @@ class _AccountTile extends ConsumerWidget {
   final List<Intermediary> intermediaries;
   final void Function(int? newIntermediaryId) onMove;
 
+  /// Whether the row is indented under its bank's header.
+  final bool indent;
+
+  /// The bank's name, shown before the stats of a row that has no header above it.
+  final String? bankName;
+
   const _AccountTile({
     required this.account,
     required this.stats,
@@ -315,6 +426,8 @@ class _AccountTile extends ConsumerWidget {
     required this.onTap,
     required this.intermediaries,
     required this.onMove,
+    this.indent = true,
+    this.bankName,
   });
 
   @override
@@ -330,7 +443,7 @@ class _AccountTile extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            const SizedBox(width: 28),
+            if (indent) const SizedBox(width: 28),
             Container(
               width: 40,
               height: 40,
@@ -415,17 +528,21 @@ class _AccountTile extends ConsumerWidget {
       fontSize: 12,
     );
 
-    if (stats == null || stats!.count == 0) {
-      return Text(s.noTransactionsYet, style: style);
-    }
-
     final parts = <InlineSpan>[];
-    parts.add(TextSpan(text: s.transactionCount(stats!.count), style: style));
-    if (stats!.firstDate != null) {
-      parts.add(TextSpan(text: '  ·  ${s.since(dateFormat.format(stats!.firstDate!))}', style: style));
+    final bank = bankName?.trim() ?? '';
+    if (bank.isNotEmpty && bank.toLowerCase() != account.name.trim().toLowerCase()) {
+      parts.add(TextSpan(text: '$bank  ·  ', style: style));
     }
-    if (stats!.lastDate != null) {
-      parts.add(TextSpan(text: '  ·  ${s.lastRecord(dateFormat.format(stats!.lastDate!))}', style: style));
+    if (stats == null || stats!.count == 0) {
+      parts.add(TextSpan(text: s.noTransactionsYet, style: style));
+    } else {
+      parts.add(TextSpan(text: s.transactionCount(stats!.count), style: style));
+      if (stats!.firstDate != null) {
+        parts.add(TextSpan(text: '  ·  ${s.since(dateFormat.format(stats!.firstDate!))}', style: style));
+      }
+      if (stats!.lastDate != null) {
+        parts.add(TextSpan(text: '  ·  ${s.lastRecord(dateFormat.format(stats!.lastDate!))}', style: style));
+      }
     }
 
     return RichText(

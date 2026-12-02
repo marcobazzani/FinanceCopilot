@@ -430,10 +430,13 @@ Future<void> showManageIntermediariesDialog(BuildContext context, WidgetRef ref)
 /// its name and how many rows the group holds. A null [intermediary] heads
 /// the accounts that have none (Unassigned).
 class IntermediaryGroupHeader extends ConsumerWidget {
-  const IntermediaryGroupHeader({super.key, required this.intermediary, required this.count});
+  const IntermediaryGroupHeader({super.key, required this.intermediary, required this.count, this.trailing});
 
   final Intermediary? intermediary;
   final int count;
+
+  /// Shown at the right of the header, e.g. the group's subtotal.
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -451,6 +454,7 @@ class IntermediaryGroupHeader extends ConsumerWidget {
               style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
+          ?trailing,
         ],
       ),
     );

@@ -73,7 +73,10 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     final entries = _filter.hasRowFilter
         ? allEntries
               .where(
-                (e) => _filter.matches(_entryKinds(e, annotatedTxIds), e.valueDate, _entryAmount(e)) && _entryMatchesCategory(e),
+                (e) =>
+                    _filter.matches(_entryKinds(e, annotatedTxIds), e.valueDate, _entryAmount(e)) &&
+                    _entryMatchesCategory(e) &&
+                    _entryMatchesAccount(e),
               )
               .toList()
         : allEntries;
@@ -109,6 +112,17 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     return switch (e) {
       _TxEntry(:final tx) => _filter.matchesCategory(tx.categoryId),
       _ => !_filter.hasCategoryFilter,
+    };
+  }
+
+  /// Account dimension (All accounts only): a row passes when its account is
+  /// picked; a transfer or no-op pair when either leg's is. A "Saving for"
+  /// row has no account: it passes only when no account is picked.
+  bool _entryMatchesAccount(_Entry e) {
+    return switch (e) {
+      _TxEntry(:final tx) => _filter.matchesAccounts([tx.accountId]),
+      _PairEntry(:final inflow, :final outflow) => _filter.matchesAccounts([inflow.accountId, outflow.accountId]),
+      _AdjustmentEntry() => !_filter.hasAccountFilter,
     };
   }
 
@@ -180,6 +194,7 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     required NumberFormat rowAmtFmt,
     required DateFormat dateFmt,
     required Map<int, String> accountNameById,
+    required Map<int, Account> accountById,
     required Map<int, Category> categoriesById,
     required Map<int, LedgerRole>? roles,
     required AppStrings s,
@@ -290,20 +305,33 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
           if (_isReadOnly) ...[
             const SizedBox(width: 6),
             Flexible(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
+              child: Tooltip(
+                message: s.openAccount(accountNameById[tx.accountId] ?? '#${tx.accountId}'),
+                child: InkWell(
+                  key: ValueKey('txAccount:${tx.id}'),
                   borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  accountNameById[tx.accountId] ?? '#${tx.accountId}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  onTap: accountById[tx.accountId] == null
+                      ? null
+                      : () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => AccountDetailScreen(account: accountById[tx.accountId]!)),
+                        ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      accountNameById[tx.accountId] ?? '#${tx.accountId}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSecondaryContainer,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
@@ -322,74 +350,72 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
               decoration: isCancelled ? TextDecoration.lineThrough : null,
             ),
           ),
-          if (!_isReadOnly) ...[
-            const SizedBox(width: 4),
-            PopupMenuButton<String>(
-              iconSize: 18,
-              padding: EdgeInsets.zero,
-              tooltip: isPositive ? s.flagAsIncomeTooltip : s.flagAsAdjustmentTooltip,
-              itemBuilder: (_) => [
-                if (isPositive)
-                  PopupMenuItem(
-                    value: 'flag_income',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.label_important_outline, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.flagAsIncomeTooltip)),
-                      ],
-                    ),
-                  )
-                else ...[
-                  PopupMenuItem(
-                    value: 'flag_adjustment',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.compare_arrows, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.flagAsAdjustmentTooltip)),
-                      ],
-                    ),
+          const SizedBox(width: 4),
+          PopupMenuButton<String>(
+            iconSize: 18,
+            padding: EdgeInsets.zero,
+            tooltip: isPositive ? s.flagAsIncomeTooltip : s.flagAsAdjustmentTooltip,
+            itemBuilder: (_) => [
+              if (isPositive)
+                PopupMenuItem(
+                  value: 'flag_income',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.label_important_outline, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(s.flagAsIncomeTooltip)),
+                    ],
                   ),
-                  PopupMenuItem(
-                    value: 'spread_spending',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.timeline, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.spreadSpendingMenu)),
-                      ],
-                    ),
+                )
+              else ...[
+                PopupMenuItem(
+                  value: 'flag_adjustment',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.compare_arrows, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(s.flagAsAdjustmentTooltip)),
+                    ],
                   ),
-                ],
+                ),
+                PopupMenuItem(
+                  value: 'spread_spending',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.timeline, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(s.spreadSpendingMenu)),
+                    ],
+                  ),
+                ),
               ],
-              onSelected: (v) {
-                if (v == 'flag_income') _flagAsIncome(tx);
-                if (v == 'flag_adjustment') _flagAsAdjustment(tx);
-                if (v == 'spread_spending') _createSpreadSpending(tx);
-              },
-            ),
-          ],
+            ],
+            onSelected: (v) {
+              if (v == 'flag_income') _flagAsIncome(tx);
+              if (v == 'flag_adjustment') _flagAsAdjustment(tx);
+              if (v == 'spread_spending') _createSpreadSpending(tx);
+            },
+          ),
         ],
       ),
       onTap: _isReadOnly ? null : () => _openTransaction(tx),
     );
-    // The read-only All-accounts view neither selects nor deletes. Here a row
-    // swipes away through the transaction's one confirm-and-delete (the
-    // service recomputes the account's balances); this builder also draws the
-    // legs of an expanded pair, which are transaction rows too — the collapsed
-    // pair row and the synthetic saving rows have no swipe.
-    return _isReadOnly
-        ? tile
-        : SelectableItem<int>(
-            controller: _selection,
-            id: tx.id,
-            child: SwipeToDelete.custom(
-              key: ValueKey('dismiss_tx_${tx.id}'),
-              confirmAndDelete: () => confirmAndDeleteTransaction(context, ref, tx),
-              child: tile,
-            ),
-          );
+    // Every transaction row is selectable: in the single account to delete or
+    // classify it, in All accounts to classify it. Only the single account
+    // swipes a row away, through the transaction's one confirm-and-delete (the
+    // service recomputes the account's balances). This builder also draws the
+    // legs of an expanded pair, which are transaction rows too; the collapsed
+    // pair row and the synthetic saving rows take neither.
+    if (_isReadOnly) return SelectableItem<int>(controller: _selection, id: tx.id, child: tile);
+    return SelectableItem<int>(
+      controller: _selection,
+      id: tx.id,
+      child: SwipeToDelete.custom(
+        key: ValueKey('dismiss_tx_${tx.id}'),
+        confirmAndDelete: () => confirmAndDeleteTransaction(context, ref, tx),
+        child: tile,
+      ),
+    );
   }
 
   void _openTransaction(Transaction tx) {
