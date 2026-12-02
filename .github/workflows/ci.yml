@@ -20,7 +20,9 @@ jobs:
     if: "!startsWith(github.ref, 'refs/tags/v')"
     strategy:
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # Pinned to macos-15, as the integration tests: jobs on macos-latest
+        # (now macos-26) waited for a runner until GitHub cancelled them.
+        os: [macos-15, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -262,7 +264,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-latest
+          # Pinned to macos-15 (see the test job note): macos-latest runners
+          # left the build queued until it was cancelled.
+          - os: macos-15
             platform: macos
             artifact: FinanceCopilot-macos
           # Pinned to windows-2022 (see integration-test note): avoids the
