@@ -362,6 +362,62 @@ class ExtraordinaryEventService {
     await (_db.delete(_db.extraordinaryEventEntries)..where((e) => e.id.equals(entryId))).go();
   }
 
+  /// Deletes the manual entries among [entryIds] in one statement; a
+  /// scheduled entry is regenerated from its adjustment, so it is never
+  /// deleted here. Returns how many went.
+  Future<int> deleteEntries(List<int> entryIds) async {
+    if (entryIds.isEmpty) return 0;
+    _log.warning('deleteEntries: ${entryIds.length} entries');
+    return (_db.delete(
+      _db.extraordinaryEventEntries,
+    )..where((e) => e.id.isIn(entryIds) & e.entryKind.equalsValue(EventEntryKind.manual))).go();
+  }
+
+  /// The adjustments the manual entries of [eventId] can move to: the other
+  /// active inflow adjustments in its currency. An entry's amount is in its
+  /// adjustment's currency, and an inflow entry restores saving where an
+  /// outflow one reduces it, so a move never crosses either. Empty when
+  /// [eventId] is not an inflow adjustment.
+  Future<List<ExtraordinaryEvent>> getMoveTargets(int eventId, {DateTime? through}) async {
+    final source = await getById(eventId);
+    if (source.direction != EventDirection.inflow) return const [];
+    return [
+      for (final e in await getAll(through: through))
+        if (e.id != eventId && e.direction == EventDirection.inflow && e.currency == source.currency) e,
+    ];
+  }
+
+  /// Moves the manual entries [entryIds] to the inflow adjustment
+  /// [toEventId], all of them or none. Refused when the target is not an
+  /// inflow adjustment, when an entry is unknown or not a manual one (a
+  /// scheduled entry is regenerated from its own adjustment), or when it sits
+  /// on an adjustment that is not an inflow in the target's currency: a move
+  /// never changes what an entry is worth. Returns how many moved.
+  Future<int> moveEntries(List<int> entryIds, int toEventId) async {
+    final ids = entryIds.toSet().toList();
+    if (ids.isEmpty) return 0;
+    return _db.transaction(() async {
+      final target = await getById(toEventId);
+      if (target.direction != EventDirection.inflow) {
+        throw ArgumentError.value(toEventId, 'toEventId', 'not an inflow adjustment');
+      }
+      final entries = await (_db.select(_db.extraordinaryEventEntries)..where((e) => e.id.isIn(ids))).get();
+      if (entries.length != ids.length) throw ArgumentError.value(entryIds, 'entryIds', 'unknown entries');
+      if (entries.any((e) => e.entryKind != EventEntryKind.manual)) {
+        throw ArgumentError.value(entryIds, 'entryIds', 'only manual entries move');
+      }
+      final sourceIds = {for (final e in entries) e.eventId};
+      final sources = await (_db.select(_db.extraordinaryEvents)..where((e) => e.id.isIn(sourceIds))).get();
+      if (sources.any((e) => e.direction != EventDirection.inflow || e.currency != target.currency)) {
+        throw ArgumentError.value(entryIds, 'entryIds', 'entries of an adjustment of another kind or currency');
+      }
+      _log.info('moveEntries: ${ids.length} entries to event $toEventId');
+      return (_db.update(
+        _db.extraordinaryEventEntries,
+      )..where((e) => e.id.isIn(ids))).write(ExtraordinaryEventEntriesCompanion(eventId: Value(toEventId)));
+    });
+  }
+
   // ── Entries read ──
 
   SimpleSelectStatement<$ExtraordinaryEventEntriesTable, ExtraordinaryEventEntry> _entries(int eventId, {DateTime? through}) {

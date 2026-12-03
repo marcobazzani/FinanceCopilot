@@ -17,6 +17,9 @@ import 'package:finance_copilot/ui/widgets/empty_state.dart';
 import 'package:finance_copilot/ui/widgets/global_app_bar_actions.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
+import 'package:finance_copilot/ui/widgets/selection/selectable_item.dart';
+import 'package:finance_copilot/ui/widgets/selection/selection_action_bar.dart';
+import 'package:finance_copilot/ui/widgets/selection/selection_controller.dart';
 import 'package:finance_copilot/ui/widgets/swipe_to_delete.dart';
 
 /// Asks, then deletes [event] with its entries and linked buffer; says
@@ -60,12 +63,35 @@ class EventDetailScreen extends ConsumerWidget {
   }
 }
 
-class _DetailBody extends ConsumerWidget {
+class _DetailBody extends ConsumerStatefulWidget {
   final ExtraordinaryEvent event;
   const _DetailBody({required this.event});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DetailBody> createState() => _DetailBodyState();
+}
+
+class _DetailBodyState extends ConsumerState<_DetailBody> {
+  /// The manual entries picked with a long press: deleted together or, on an
+  /// inflow adjustment, moved together to another inflow.
+  final _selection = SelectionController<int>();
+
+  ExtraordinaryEvent get event => widget.event;
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
+  /// The timeline: the entries and the buffer's reimbursements, by date.
+  static List<_TimelineItem> _timeline(List<ExtraordinaryEventEntry> entries, List<BufferTransaction>? bufferTxns) => [
+    for (final e in entries) _TimelineItem.entry(e),
+    for (final r in bufferTxns?.where((t) => t.isReimbursement) ?? const <BufferTransaction>[]) _TimelineItem.reimbursement(r),
+  ]..sort((a, b) => a.date.compareTo(b.date));
+
+  @override
+  Widget build(BuildContext context) {
     final s = ref.watch(appStringsProvider);
     final entriesAsync = ref.watch(extraordinaryEventEntriesProvider(event.id));
     final locale = ref.watch(appLocaleProvider).value ?? Platform.localeName;
@@ -79,175 +105,234 @@ class _DetailBody extends ConsumerWidget {
     final isSpread = event.treatment == EventTreatment.spread;
     final isOutflow = event.direction == EventDirection.outflow;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(event.name),
-        actions: globalAppBarActions(
-          context,
-          ref,
-          local: [
-            AppBarAction(
-              icon: Icons.edit,
-              tooltip: s.edit,
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => EventEditScreen(event: event)),
-              ),
-            ),
-            if (isSpread)
+    // Only manual entries are picked: a scheduled entry is regenerated from
+    // the adjustment, and a reimbursement belongs to its buffer. The ids
+    // follow the timeline, so range-select on long-press follows the screen.
+    final items = entriesAsync.hasValue ? _timeline(entriesAsync.value!, bufferTxnAsync?.value) : const <_TimelineItem>[];
+    final selectable = [
+      for (final i in items)
+        if (i.entry?.entryKind == EventEntryKind.manual) i.entry!.id,
+    ];
+    _selection.setOrderedIds(selectable);
+
+    return ListenableBuilder(
+      listenable: _selection,
+      builder: (_, _) => Scaffold(
+        appBar: AppBar(
+          title: Text(event.name),
+          actions: globalAppBarActions(
+            context,
+            ref,
+            local: [
               AppBarAction(
-                icon: Icons.refresh,
-                tooltip: s.regenerateEntries,
+                icon: Icons.edit,
+                tooltip: s.edit,
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => EventEditScreen(event: event)),
+                ),
+              ),
+              if (isSpread)
+                AppBarAction(
+                  icon: Icons.refresh,
+                  tooltip: s.regenerateEntries,
+                  onPressed: () async {
+                    await ref.read(extraordinaryEventServiceProvider).generateScheduledEntries(event.id);
+                    if (context.mounted) {
+                      showInfoSnack(context, s.entriesRegenerated);
+                    }
+                  },
+                ),
+              AppBarAction(
+                icon: Icons.delete_outline,
+                color: Colors.red,
+                tooltip: s.delete,
                 onPressed: () async {
-                  await ref.read(extraordinaryEventServiceProvider).generateScheduledEntries(event.id);
-                  if (context.mounted) {
-                    showInfoSnack(context, s.entriesRegenerated);
-                  }
+                  if (await confirmAndDeleteAdjustment(context, ref, event) && context.mounted) Navigator.pop(context);
                 },
               ),
-            AppBarAction(
-              icon: Icons.delete_outline,
-              color: Colors.red,
-              tooltip: s.delete,
-              onPressed: () async {
-                if (await confirmAndDeleteAdjustment(context, ref, event) && context.mounted) Navigator.pop(context);
-              },
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-      body: MobilePullToRefresh(
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            // Summary card
-            Card(
-              margin: const EdgeInsets.all(12),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        _directionChip(context, s, isOutflow),
-                        const SizedBox(width: 8),
-                        Chip(label: Text(isSpread ? s.eventTreatmentSpread : s.eventTreatmentInstant)),
-                        const SizedBox(width: 8),
-                        Chip(label: Text(event.currency)),
-                        if (isSpread && event.stepFrequency != null) ...[
+        body: MobilePullToRefresh(
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              // Summary card
+              Card(
+                margin: const EdgeInsets.all(12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          _directionChip(context, s, isOutflow),
                           const SizedBox(width: 8),
-                          Chip(label: Text(s.freqLabel(event.stepFrequency!))),
+                          Chip(label: Text(isSpread ? s.eventTreatmentSpread : s.eventTreatmentInstant)),
+                          const SizedBox(width: 8),
+                          Chip(label: Text(event.currency)),
+                          if (isSpread && event.stepFrequency != null) ...[
+                            const SizedBox(width: 8),
+                            Chip(label: Text(s.freqLabel(event.stepFrequency!))),
+                          ],
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    _infoRow(
-                      s.totalLabel,
-                      PrivacyText('${amtFmt.format(event.totalAmount)} $sym'),
-                    ),
-                    _infoRow(s.eventDateLabel, Text(dateFmt.format(event.eventDate))),
-                    if (isSpread && event.spreadStart != null && event.spreadEnd != null)
+                      ),
+                      const SizedBox(height: 12),
                       _infoRow(
-                        s.spreadLabel,
+                        s.totalLabel,
+                        PrivacyText('${amtFmt.format(event.totalAmount)} $sym'),
+                      ),
+                      _infoRow(s.eventDateLabel, Text(dateFmt.format(event.eventDate))),
+                      if (isSpread && event.spreadStart != null && event.spreadEnd != null)
+                        _infoRow(
+                          s.spreadLabel,
+                          Text(
+                            '${dateFmt.format(event.spreadStart!)} → ${dateFmt.format(event.spreadEnd!)}',
+                          ),
+                        ),
+                      if (event.notes != null && event.notes!.isNotEmpty) ...[
+                        const SizedBox(height: 8),
                         Text(
-                          '${dateFmt.format(event.spreadStart!)} → ${dateFmt.format(event.spreadEnd!)}',
+                          event.notes!,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    if (event.notes != null && event.notes!.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        event.notes!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
+                      ],
                     ],
+                  ),
+                ),
+              ),
+
+              // Entries header
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Row(
+                  children: [
+                    Text(s.savingEvents, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    const Spacer(),
+                    if (isSpread && event.bufferId == null && isOutflow)
+                      TextButton.icon(
+                        icon: const Icon(Icons.account_balance_wallet),
+                        label: Text(s.enableReimbursements),
+                        onPressed: () async {
+                          await ref.read(extraordinaryEventServiceProvider).createLinkedBuffer(event.id);
+                        },
+                      ),
+                    if (isSpread && event.bufferId != null)
+                      IconButton(
+                        icon: const Icon(Icons.add_circle_outline),
+                        tooltip: s.tooltipAddReimbursement,
+                        onPressed: () => _addReimbursement(context, ref),
+                      ),
                   ],
                 ),
               ),
-            ),
 
-            // Entries header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  Text(s.savingEvents, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  const Spacer(),
-                  if (isSpread && event.bufferId == null && isOutflow)
-                    TextButton.icon(
-                      icon: const Icon(Icons.account_balance_wallet),
-                      label: Text(s.enableReimbursements),
-                      onPressed: () async {
-                        await ref.read(extraordinaryEventServiceProvider).createLinkedBuffer(event.id);
-                      },
-                    ),
-                  if (isSpread && event.bufferId != null)
+              // Unified entries list
+              entriesAsync.when(
+                data: (_) {
+                  if (items.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 32),
+                      child: EmptyState(icon: Icons.event_note, message: s.noEntriesYet),
+                    );
+                  }
+
+                  return Column(
+                    children: [
+                      for (var i = 0; i < items.length; i++)
+                        _TimelineTile(
+                          item: items[i],
+                          index: i,
+                          locale: locale,
+                          sym: sym,
+                          s: s,
+                          selection: _selection,
+                          onDelete: items[i].isReimbursement
+                              ? () => _deleteReimbursement(context, ref, items[i].reimbursement!)
+                              : (items[i].entry!.entryKind == EventEntryKind.manual
+                                    ? () => _deleteEntry(context, ref, items[i].entry!.id)
+                                    : null),
+                        ),
+                    ],
+                  );
+                },
+                loading: () => const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (e, _) => Padding(padding: const EdgeInsets.all(16), child: Text(s.error(e))),
+              ),
+
+              const SizedBox(height: 80),
+            ],
+          ),
+        ),
+        bottomNavigationBar: _selection.active
+            ? SelectionActionBar<int>(
+                controller: _selection,
+                visibleIds: selectable,
+                onDelete: (ids) => ref.read(extraordinaryEventServiceProvider).deleteEntries(ids.toList()),
+                extraActions: [
+                  // An inflow's drawdowns can belong to another inflow: the
+                  // entries move, the outflow ones never do.
+                  if (!isOutflow)
                     IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
-                      tooltip: s.tooltipAddReimbursement,
-                      onPressed: () => _addReimbursement(context, ref),
+                      key: const Key('moveEntries'),
+                      icon: const Icon(Icons.drive_file_move_outline),
+                      tooltip: s.moveEntriesTooltip,
+                      onPressed: _selection.count == 0 ? null : _moveSelected,
                     ),
                 ],
-              ),
-            ),
-
-            // Unified entries list
-            entriesAsync.when(
-              data: (entries) {
-                final reimbTxns = bufferTxnAsync?.value?.where((t) => t.isReimbursement).toList() ?? [];
-                final items = <_TimelineItem>[];
-                for (final e in entries) {
-                  items.add(_TimelineItem.entry(e));
-                }
-                for (final r in reimbTxns) {
-                  items.add(_TimelineItem.reimbursement(r));
-                }
-                items.sort((a, b) => a.date.compareTo(b.date));
-
-                if (items.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32),
-                    child: EmptyState(icon: Icons.event_note, message: s.noEntriesYet),
-                  );
-                }
-
-                return Column(
-                  children: [
-                    for (var i = 0; i < items.length; i++)
-                      _TimelineTile(
-                        item: items[i],
-                        index: i,
-                        locale: locale,
-                        sym: sym,
-                        s: s,
-                        onDelete: items[i].isReimbursement
-                            ? () => _deleteReimbursement(context, ref, items[i].reimbursement!)
-                            : (items[i].entry!.entryKind == EventEntryKind.manual ? () => _deleteEntry(context, ref, items[i].entry!.id) : null),
-                      ),
-                  ],
-                );
-              },
-              loading: () => const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-              error: (e, _) => Padding(padding: const EdgeInsets.all(16), child: Text(s.error(e))),
-            ),
-
-            const SizedBox(height: 80),
-          ],
-        ),
+              )
+            : null,
+        floatingActionButton: (event.treatment == EventTreatment.instant && !_selection.active)
+            ? FloatingActionButton.extended(
+                onPressed: () => _addManualEntry(context, ref),
+                icon: const Icon(Icons.add),
+                label: Text(s.addEventEntryTitle),
+              )
+            : null,
       ),
-      floatingActionButton: (event.treatment == EventTreatment.instant)
-          ? FloatingActionButton.extended(
-              onPressed: () => _addManualEntry(context, ref),
-              icon: const Icon(Icons.add),
-              label: Text(s.addEventEntryTitle),
-            )
-          : null,
     );
+  }
+
+  /// Moves the picked entries to another inflow adjustment in this one's
+  /// currency, picked from a list, and tells where they went.
+  Future<void> _moveSelected() async {
+    final s = ref.read(appStringsProvider);
+    final service = ref.read(extraordinaryEventServiceProvider);
+    final ids = _selection.ids.toList();
+    // Read through the service: a provider nobody else listens to is paused.
+    final targets = await service.getMoveTargets(event.id, through: ref.read(waybackDateProvider));
+    if (!mounted) return;
+    if (targets.isEmpty) {
+      showInfoSnack(context, s.noMoveTargets(event.currency));
+      return;
+    }
+    final dateFmt = fmt.shortDateFormat(ref.read(appLocaleProvider).value ?? Platform.localeName);
+    final picked = await showDialog<ExtraordinaryEvent>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(s.moveEntriesTitle(ids.length)),
+        children: [
+          for (final t in targets)
+            SimpleDialogOption(
+              key: ValueKey('moveTarget:${t.id}'),
+              onPressed: () => Navigator.of(ctx).pop(t),
+              child: Text('${t.name} · ${dateFmt.format(t.eventDate)}'),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final moved = await service.moveEntries(ids, picked.id);
+    if (!mounted) return;
+    _selection.clear();
+    showInfoSnack(context, s.entriesMoved(moved, picked.name));
   }
 
   Widget _directionChip(BuildContext context, AppStrings s, bool isOutflow) {
@@ -493,6 +578,10 @@ class _TimelineTile extends StatelessWidget {
   /// swipe of the row. Null for a row that cannot be deleted.
   final Future<bool> Function()? onDelete;
 
+  /// The screen's selection: a manual entry's row is picked with a long
+  /// press. Null: no row is picked.
+  final SelectionController<int>? selection;
+
   const _TimelineTile({
     required this.item,
     required this.index,
@@ -500,6 +589,7 @@ class _TimelineTile extends StatelessWidget {
     required this.sym,
     required this.s,
     this.onDelete,
+    this.selection,
   });
 
   /// The canonical list delete: besides the trash icon, the row swipes away,
@@ -538,7 +628,7 @@ class _TimelineTile extends StatelessWidget {
     final color = isScheduled ? theme.colorScheme.tertiaryContainer : theme.colorScheme.primaryContainer;
     final icon = isScheduled ? Icons.event_repeat : Icons.adjust;
 
-    return _deletable(
+    final row = _deletable(
       ValueKey('dismiss_entry_${e.id}'),
       ListTile(
         leading: CircleAvatar(
@@ -552,5 +642,8 @@ class _TimelineTile extends StatelessWidget {
         trailing: trash,
       ),
     );
+    final picker = selection;
+    if (picker == null || e.entryKind != EventEntryKind.manual) return row;
+    return SelectableItem<int>(controller: picker, id: e.id, child: row);
   }
 }

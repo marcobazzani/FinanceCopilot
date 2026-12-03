@@ -879,6 +879,13 @@ class AppStrings {
   String get addEventEntryTitle => _it ? 'Aggiungi voce' : 'Add entry';
   String get regenerateEntries => _it ? 'Rigenera voci' : 'Regenerate entries';
   String get noEntriesYet => _it ? 'Nessuna voce' : 'No entries yet';
+  String get moveEntriesTooltip => _it ? 'Sposta su un\'altra entrata' : 'Move to another inflow';
+  String moveEntriesTitle(int n) =>
+      _it ? (n == 1 ? 'Sposta 1 voce su' : 'Sposta $n voci su') : (n == 1 ? 'Move 1 entry to' : 'Move $n entries to');
+  String entriesMoved(int n, String name) => _it
+      ? (n == 1 ? '1 voce spostata su $name' : '$n voci spostate su $name')
+      : (n == 1 ? '1 entry moved to $name' : '$n entries moved to $name');
+  String noMoveTargets(String currency) => _it ? 'Nessun\'altra entrata straordinaria in $currency' : 'No other inflow adjustment in $currency';
   String get descriptionOptional => _it ? 'Descrizione (opz.)' : 'Description (optional)';
   String get dateLabel => _it ? 'Data' : 'Date';
 
