@@ -68,6 +68,11 @@ class PillarPerformanceSnapshot {
     hasSufficientHistory: false,
     excludedAssetCount: excludedAssetCount,
   );
+
+  /// Whether the scope has any value or money put in to show. [empty] has
+  /// neither: nothing held, or everything held left out for want of a price or
+  /// an exchange rate (see [excludedAssetCount]); its zeros are unknown, not 0.
+  bool get hasFigures => !(marketValue == 0 && netInvested == 0);
 }
 
 PillarScopedHistory buildPillarScopedHistory({

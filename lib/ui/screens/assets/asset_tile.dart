@@ -6,6 +6,9 @@ class _AssetTile extends ConsumerWidget {
   final double? convertedInvested;
   final double? marketValue;
   final bool hasNoMarketData;
+
+  /// The asset's own return figures; null until they are known.
+  final PillarPerformanceSnapshot? performance;
   final String baseCurrency;
   final String locale;
   final VoidCallback onTap;
@@ -19,6 +22,7 @@ class _AssetTile extends ConsumerWidget {
     this.convertedInvested,
     this.marketValue,
     this.hasNoMarketData = false,
+    this.performance,
     required this.baseCurrency,
     required this.locale,
     required this.onTap,
@@ -26,6 +30,15 @@ class _AssetTile extends ConsumerWidget {
     required this.intermediaries,
     required this.onMove,
   });
+
+  /// The return line is for a position still held whose value the tile shows
+  /// as known: a closed one has no money left in to measure a return against,
+  /// and one without a market price (flagged "No market data") is valued at its
+  /// buy price by the history, which would read as a return of exactly 0. An
+  /// asset without a price, an exchange rate or a whole cost basis has no
+  /// figures at all — the marks beside its value already say why.
+  bool get _showsPerformance =>
+      asset.isActive && marketValue != null && !hasNoMarketData && (stats?.totalQuantity ?? 0) != 0 && (performance?.hasFigures ?? false);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -95,6 +108,16 @@ class _AssetTile extends ConsumerWidget {
                   const SizedBox(height: 3),
                   // Stats line
                   _buildStatsLine(context, dateFormat),
+                  if (_showsPerformance) ...[
+                    const SizedBox(height: 2),
+                    PerformanceSummary(
+                      s: strings,
+                      locale: locale,
+                      currency: currencySymbol(baseCurrency),
+                      snapshot: performance,
+                      style: _mutedStyle(theme),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -278,12 +301,14 @@ class _AssetTile extends ConsumerWidget {
     );
   }
 
+  /// The muted small text of the lines under the name.
+  static TextStyle? _mutedStyle(ThemeData theme) => theme.textTheme.bodySmall?.copyWith(
+    color: theme.colorScheme.onSurfaceVariant,
+    fontSize: 12,
+  );
+
   Widget _buildStatsLine(BuildContext context, DateFormat dateFormat) {
-    final theme = Theme.of(context);
-    final style = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-      fontSize: 12,
-    );
+    final style = _mutedStyle(Theme.of(context));
 
     if (stats == null || stats!.eventCount == 0) {
       return Text(strings.noEventsYetShort, style: style);

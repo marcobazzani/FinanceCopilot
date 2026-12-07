@@ -10,6 +10,7 @@ import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/domain/asset_service.dart';
 import 'package:finance_copilot/services/market/web_market_data_service.dart';
 import 'package:finance_copilot/services/market/market_price_service.dart' show exchangeCurrency, isKnownExchange, supportedExchanges;
+import 'package:finance_copilot/services/pillars/pillar_performance.dart' show PillarPerformanceSnapshot;
 import 'package:finance_copilot/services/portfolio/portfolio_model_service.dart' show isIsin, isinCacheKey;
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
@@ -21,6 +22,7 @@ import 'package:finance_copilot/ui/widgets/asset_search.dart';
 import 'package:finance_copilot/ui/widgets/empty_state.dart';
 import 'package:finance_copilot/ui/widgets/global_app_bar_actions.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
+import 'package:finance_copilot/ui/widgets/performance_summary.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
 import 'package:finance_copilot/ui/widgets/selection/selectable_item.dart';
 import 'package:finance_copilot/ui/widgets/selection/selection_action_bar.dart';
@@ -57,6 +59,7 @@ class _AssetsScreenState extends ConsumerState<AssetsScreen> {
     final convertedStats = ref.watch(convertedAssetStatsProvider).value ?? {};
     final marketValues = ref.watch(assetMarketValuesProvider).value ?? {};
     final noMarketData = ref.watch(assetsWithoutMarketPriceProvider).value ?? const <int>{};
+    final performances = ref.watch(assetPerformanceSnapshotsProvider).value ?? const <int, PillarPerformanceSnapshot>{};
 
     return ListenableBuilder(
       listenable: _selection,
@@ -113,6 +116,7 @@ class _AssetsScreenState extends ConsumerState<AssetsScreen> {
                           convertedStats,
                           marketValues,
                           noMarketData,
+                          performances,
                           baseCurrency,
                           locale,
                           intermediaries,
@@ -166,6 +170,7 @@ class _AssetsScreenState extends ConsumerState<AssetsScreen> {
     Map<int, double?> convertedStats,
     Map<int, double> marketValues,
     Set<int> noMarketData,
+    Map<int, PillarPerformanceSnapshot> performances,
     String baseCurrency,
     String locale,
     List<Intermediary> intermediaries,
@@ -189,6 +194,7 @@ class _AssetsScreenState extends ConsumerState<AssetsScreen> {
                 convertedInvested: convertedStats[asset.id],
                 marketValue: marketValues[asset.id],
                 hasNoMarketData: noMarketData.contains(asset.id),
+                performance: performances[asset.id],
                 baseCurrency: baseCurrency,
                 locale: locale,
                 strings: s,

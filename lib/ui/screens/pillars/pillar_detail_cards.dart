@@ -386,7 +386,7 @@ class _PerformanceRow extends StatelessWidget {
   }
 }
 
-bool _hasPerformance(PillarPerformanceSnapshot? snapshot) => snapshot != null && !(snapshot.marketValue == 0 && snapshot.netInvested == 0);
+bool _hasPerformance(PillarPerformanceSnapshot? snapshot) => snapshot != null && snapshot.hasFigures;
 
 /// The currency half of the absolute return. Kept separate from the percentage
 /// so the amount can be masked while the percentage stays readable.

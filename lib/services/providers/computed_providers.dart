@@ -304,6 +304,26 @@ final pillarPerformanceProvider = FutureProvider.family<PillarPerformanceSnapsho
   return snapshots[pillarId] ?? PillarPerformanceSnapshot.empty(currentDate);
 });
 
+/// The performance of each active asset on its own: the figures a pillar
+/// holding that asset whole would show ([computePillarPerformanceSnapshot] over
+/// a fraction of 1), with the same exclusions. An asset without a market value,
+/// or with an incomplete cost basis, gets the empty snapshot — no figure
+/// invented for it. Empty without any history to draw from.
+final assetPerformanceSnapshotsProvider = FutureProvider<Map<int, PillarPerformanceSnapshot>>((ref) async {
+  final currentDate = ref.watch(currentDateProvider);
+  final allData = await ref.watch(allSeriesDataProvider.future);
+  final assets = await ref.watch(activeAssetsProvider.future);
+  if (allData == null) return const {};
+  return {
+    for (final asset in assets)
+      asset.id: computePillarPerformanceSnapshot(
+        asOfDate: currentDate,
+        allData: allData,
+        fractions: {asset.id: 1.0},
+      ),
+  };
+});
+
 /// IDs of active, marketPrice-valued assets that have no rows in
 /// `market_prices`. The asset's displayed value falls back to the buy or
 /// revalue price; the UI uses this set to flag the value as not market-sourced.
