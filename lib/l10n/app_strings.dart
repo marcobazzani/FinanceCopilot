@@ -1894,6 +1894,18 @@ class AppStrings {
   String get cfSortChangePercent => _it ? 'Variazione %' : 'Change %';
   String get cfSortHighestFirst => _it ? 'Dal più alto' : 'Highest first';
   String get cfSortLowestFirst => _it ? 'Dal più basso' : 'Lowest first';
+  // The Expenses list: totals, or averages per transaction.
+  String get cfShowTotal => _it ? 'Mostra totali' : 'Show totals';
+  String get cfShowAverage => _it ? 'Mostra media per transazione' : 'Show average per transaction';
+  String get cfSortAverage => _it ? 'Media' : 'Average';
+  String cfPerTransactionHeading(String by) => _it ? '$by · media per transazione' : '$by · avg per transaction';
+  String cfAverageShort(String amount) => _it ? 'media $amount' : 'avg $amount';
+  String get cfAllTransactions => _it ? 'Tutte le transazioni' : 'All transactions';
+  String get cfPerTransactionNote => _it
+      ? 'Media per transazione: quanto speso diviso per il numero di transazioni, rimborsi esclusi. '
+            'Il confronto usa le transazioni del periodo confrontato.'
+      : 'Average per transaction: what was spent divided by the number of transactions, before refunds. '
+            'The comparison uses the transactions of the period compared with.';
   String get cfClearFilter => _it ? 'Cancella' : 'Clear';
   // The Expenses drill-down: a filter's values, added or removed.
   String get cfFilterEdit => _it ? 'Aggiungi o togli' : 'Add or remove';

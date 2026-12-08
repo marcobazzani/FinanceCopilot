@@ -1331,6 +1331,95 @@ void main() {
         await h.unmount(tester);
       }
     });
+
+    Future<void> showAverage(WidgetTester tester, {bool on = true}) async {
+      await tap(tester, find.byKey(const Key('cfSpentSort')), scroll: true);
+      await tester.tap(find.byKey(Key('cfSpentMeasure:${on ? 'average' : 'total'}')));
+      await h.settle(tester);
+    }
+
+    Finder containing(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.textContaining(text));
+
+    // Averages per transaction, 2026 to 10 March against the same days of
+    // 2025: Groceries 560 / 3 against 450 / 3, fuel 100 / 1 against nothing;
+    // Conad 560 / 3 against 400 / 2, Esselunga nothing now (50 / 1 then).
+    testWidgets('average per transaction: each row against the average of the days compared with', (tester) async {
+      await seedWithEsselunga();
+      try {
+        await openExpenses(tester);
+        await showAverage(tester);
+        expect(find.text(s.cfPerTransactionHeading(s.cfByCategory)), findsOneWidget);
+        expect(inKey('cfSpendingCategory:$groceries', money.format(560 / 3)), findsOneWidget);
+        expect(containing('cfSpendingCategory:$groceries', money.format(150)), findsOneWidget, reason: '450 over 3 then');
+        expect(inKey('cfSpendingCategory:$groceries', '▲ ${money.format(560 / 3 - 150)} (24%)'), findsOneWidget);
+        expect(inKey('cfSpendingCategory:$groceries', s.cfTransactions(3)), findsOneWidget);
+        expect(inKey('cfSpendingCategory:$groceries', '85%'), findsNothing, reason: 'a share means nothing for an average');
+        expect(inKey('cfSpendingCategory:$fuel', money.format(100)), findsOneWidget);
+        expect(
+          find.descendant(of: find.byKey(Key('cfSpendingCategory:$fuel')), matching: find.textContaining('▲')),
+          findsNothing,
+          reason: 'no fuel then: no average to compare with',
+        );
+        // Under the rows, every transaction's average: 660 over 4, against 450
+        // over 3; the refunds and the Expenses total are no averages.
+        expect(inKey('cfExpensesCategories', s.cfAllTransactions), findsOneWidget);
+        expect(inKey('cfExpensesCategories', money.format(165)), findsOneWidget);
+        expect(inKey('cfExpensesCategories', '▲ ${money.format(15)} (10%)'), findsOneWidget);
+        expect(find.byKey(const Key('cfExpensesRefunds')), findsNothing);
+        expect(find.byKey(const Key('cfExpensesTotalRow')), findsNothing);
+        expect(find.byKey(const Key('cfSpendingAverageNote')), findsOneWidget);
+        expect(find.byKey(const Key('cfSpendingNote')), findsNothing);
+
+        // Narrowed to Groceries, the average stays: Esselunga, nothing now, has
+        // none; the card tells the average of the rows it keeps.
+        await tap(tester, find.byKey(Key('cfSpendingCategory:$groceries')), scroll: true);
+        expect(inKey('cfSpendingMerchant:CONAD', money.format(560 / 3)), findsOneWidget);
+        expect(inKey('cfSpendingMerchant:CONAD', '▼ ${money.format(200 - 560 / 3)} (7%)'), findsOneWidget);
+        expect(find.byKey(const Key('cfSpendingMerchant:ESSELUNGA')), findsNothing, reason: 'no transaction now: no average');
+        expect(inKey('cfFilter', '${s.cfTransactions(3)} · ${s.cfAverageShort(money.format(560 / 3))}'), findsOneWidget);
+
+        // Back to totals: the shares and the Expenses again.
+        await tap(tester, find.byKey(const Key('cfFilterClear')), scroll: true);
+        await showAverage(tester, on: false);
+        expect(inKey('cfSpendingCategory:$groceries', money.format(560)), findsOneWidget);
+        expect(find.byKey(const Key('cfExpensesTotalRow')), findsOneWidget);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('average per transaction orders by the averages; a saving-plan step is no transaction', (tester) async {
+      await seedWithEsselunga();
+      try {
+        await openExpenses(tester);
+        await showAverage(tester);
+        await tap(tester, find.byKey(const Key('cfSpentBy')), scroll: true);
+        await tester.tap(find.text(s.cfByMerchant).last);
+        await h.settle(tester);
+        const merchant = 'cfSpendingMerchant:';
+        expect(order(tester, merchant), ['CONAD', 'DISTRIBUTOREIP'], reason: '186.67, then 100; Esselunga has no average now');
+        await sortBy(tester, 'lowest');
+        expect(order(tester, merchant), ['DISTRIBUTOREIP', 'CONAD']);
+        await tap(tester, find.byKey(const Key('cfSpentSort')), scroll: true);
+        expect(find.text(s.cfSortAverage), findsOneWidget, reason: 'the amount sorted by is the average');
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('privacy mode: an average and its comparison are masked; the count and the percent are not', (tester) async {
+      await seedWithEsselunga();
+      try {
+        await openExpenses(tester, isPrivate: true);
+        await showAverage(tester);
+        expect(masked(inKey('cfSpendingCategory:$groceries', money.format(560 / 3))), isTrue);
+        expect(masked(inKey('cfSpendingCategory:$groceries', money.format(150))), isTrue);
+        expect(masked(inKey('cfSpendingCategory:$groceries', s.cfTransactions(3))), isFalse);
+        expect(masked(inKey('cfSpendingCategory:$groceries', '▲ \uFFFC (24%)')), isFalse);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
   });
 
   // On 8 March 2026, 300 come into the account with no income record to show

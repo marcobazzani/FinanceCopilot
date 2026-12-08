@@ -114,6 +114,31 @@ int Function(_ListRow, _ListRow) _rowOrder(_SpentOrder order, Map<Key, double> b
   };
 }
 
+/// What the spending list's rows show: what each spent in all, or on average
+/// per transaction.
+enum _SpentMeasure { total, average }
+
+/// What a run of spending rows spent and how many transactions it took.
+typedef _TxSums = ({double amount, int count});
+
+/// [entries] summed per list row ([keyOf] names the row; null = none),
+/// transactions only: a saving plan's steps are no transactions.
+Map<Key, _TxSums> _txSumsBy(Iterable<SpendingEntry> entries, Key? Function(SpendingEntry) keyOf) {
+  final out = <Key, _TxSums>{};
+  for (final e in entries) {
+    if (e.plan != null) continue;
+    final k = keyOf(e);
+    if (k == null) continue;
+    final was = out[k] ?? (amount: 0.0, count: 0);
+    out[k] = (amount: was.amount + e.amount, count: was.count + 1);
+  }
+  return out;
+}
+
+/// The average cost of a transaction of [sums]; null without any transaction,
+/// never a made-up zero.
+double? _perTransaction(_TxSums? sums) => sums == null || sums.count == 0 ? null : sums.amount / sums.count;
+
 /// [stats] of [period] for the overview or a screen, from the live data.
 _PeriodStats _statsFor(WidgetRef ref, CashFlowPeriod period, {required String language}) {
   final ieData = ref.watch(_incomeExpenseDataProvider).value;
@@ -767,6 +792,10 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
   /// one's alike; it stays as the screen changes around it.
   _SpentOrder _order = _byTotal;
 
+  /// Whether the Expenses lists show totals or averages per transaction; it
+  /// stays as the screen changes around it.
+  _SpentMeasure _measure = _SpentMeasure.total;
+
   /// The bars of [stats]: its parts; on Savings a pair per month of it, or
   /// the period itself when it is a month or shorter.
   List<_Part> _barsOf(_PeriodStats stats) {
@@ -1104,6 +1133,7 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                   locale: widget.locale,
                   language: widget.language,
                   onClear: () => setState(() => _steps = const []),
+                  average: _measure == _SpentMeasure.average,
                   title: Wrap(
                     key: const Key('cfFilterSteps'),
                     spacing: 8,
@@ -1129,6 +1159,8 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                           onBy: (by) => setState(() => _narrowBy = by),
                           order: _order,
                           onOrder: (o) => setState(() => _order = o),
+                          measure: _measure,
+                          onMeasure: (m) => setState(() => _measure = m),
                           onFilter: _addFilter,
                         )
                       : null,
@@ -1142,6 +1174,8 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                   onBy: (by) => setState(() => _spentBy = by),
                   order: _order,
                   onOrder: (o) => setState(() => _order = o),
+                  measure: _measure,
+                  onMeasure: (m) => setState(() => _measure = m),
                   onFilter: _addFilter,
                 ),
                 _Stat.income => _IncomeList(stats: shown, locale: widget.locale, language: widget.language),
@@ -1290,29 +1324,47 @@ class _RowChange extends ConsumerWidget {
 
 /// The order of the Expenses list: by amount, by change or by change in
 /// percent (those two against days compared with, else not offered), highest
-/// or lowest first.
+/// or lowest first; above them, whether the rows show totals or averages per
+/// transaction.
 class _SortMenu extends ConsumerWidget {
   final _SpentOrder order;
   final bool canCompare;
   final ValueChanged<_SpentOrder> onChanged;
-  const _SortMenu({required this.order, required this.canCompare, required this.onChanged});
+  final _SpentMeasure measure;
+  final ValueChanged<_SpentMeasure>? onMeasure;
+  const _SortMenu({required this.order, required this.canCompare, required this.onChanged, this.measure = _SpentMeasure.total, this.onMeasure});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appStringsProvider);
+    final average = measure == _SpentMeasure.average;
     String name(_SpentSort by) => switch (by) {
-      _SpentSort.total => s.cfSortTotal,
+      _SpentSort.total => average ? s.cfSortAverage : s.cfSortTotal,
       _SpentSort.change => s.cfSortChange,
       _SpentSort.percent => s.cfSortChangePercent,
     };
-    return PopupMenuButton<_SpentOrder>(
+    return PopupMenuButton<Object>(
       key: const Key('cfSpentSort'),
       tooltip: s.cfSortedBy(name(order.by)),
       icon: const Icon(Icons.sort),
-      onSelected: onChanged,
+      onSelected: (v) => switch (v) {
+        final _SpentMeasure m => onMeasure?.call(m),
+        final _SpentOrder o => onChanged(o),
+        _ => null,
+      },
       itemBuilder: (_) => [
+        if (onMeasure != null) ...[
+          for (final m in _SpentMeasure.values)
+            CheckedPopupMenuItem<Object>(
+              key: Key('cfSpentMeasure:${m.name}'),
+              value: m,
+              checked: measure == m,
+              child: Text(m == _SpentMeasure.total ? s.cfShowTotal : s.cfShowAverage),
+            ),
+          const PopupMenuDivider(),
+        ],
         for (final by in _SpentSort.values)
-          CheckedPopupMenuItem(
+          CheckedPopupMenuItem<Object>(
             key: Key('cfSpentSort:${by.name}'),
             value: (by: by, descending: order.descending),
             checked: order.by == by,
@@ -1321,7 +1373,7 @@ class _SortMenu extends ConsumerWidget {
           ),
         const PopupMenuDivider(),
         for (final descending in [true, false])
-          CheckedPopupMenuItem(
+          CheckedPopupMenuItem<Object>(
             key: Key('cfSpentSort:${descending ? 'highest' : 'lowest'}'),
             value: (by: order.by, descending: descending),
             checked: order.descending == descending,
@@ -1575,6 +1627,11 @@ class _SpentList extends ConsumerStatefulWidget {
   final _SpentOrder order;
   final ValueChanged<_SpentOrder>? onOrder;
 
+  /// Totals, or averages per transaction, and the switch between them (in
+  /// the order menu).
+  final _SpentMeasure measure;
+  final ValueChanged<_SpentMeasure>? onMeasure;
+
   /// Narrows the screen to a row's category, merchant, account or currency;
   /// without it a row opens its transactions.
   final ValueChanged<_SpendFilter>? onFilter;
@@ -1592,6 +1649,8 @@ class _SpentList extends ConsumerStatefulWidget {
     this.onBy,
     this.order = _byTotal,
     this.onOrder,
+    this.measure = _SpentMeasure.total,
+    this.onMeasure,
     this.onFilter,
     this.narrowed = false,
   });
@@ -1648,7 +1707,7 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
     final compared = st.comparedDays.isEmpty ? null : st.comparedDays;
     final other = compared == null ? null : widget.spending.sumOfRanges(compared);
     final otherEntries = compared == null ? const <SpendingEntry>[] : widget.spending.entriesIn(compared).toList();
-    final before = <Key, double>{
+    final totalsBefore = <Key, double>{
       if (other != null) ...{
         for (final id in {...p.byCategory.keys, ...other.byCategory.keys}) Key('cfSpendingCategory:$id'): other.amount(id),
         for (final k in {...p.merchants.keys, ...other.merchants.keys}) Key('cfSpendingMerchant:$k'): other.merchants[k]?.amount ?? 0.0,
@@ -1660,9 +1719,6 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
         for (final MapEntry(key: c, value: v) in sumsBy((e) => e.currency, from: otherEntries).entries) Key('cfSpendingCurrency:$c'): v.amount,
       },
     };
-    // Change and change in percent need days to compare with; without them
-    // the rows go by their amount, in the direction picked.
-    final order = before.isEmpty ? (by: _SpentSort.total, descending: widget.order.descending) : widget.order;
     final planRows = <_ListRow>[
       for (final plan in p.savingPlans)
         (
@@ -1753,13 +1809,57 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
               ],
             ),
           ),
-      // In the order picked: by default the biggest first, and those the
-      // period did not have by what they were.
-    ]..sort(_rowOrder(order, before));
+    ];
+    // Averages per transaction: each row's spending over its transactions,
+    // against those of the days compared with. A row without a transaction
+    // has no average, now or then: it is left out, its comparison too. A
+    // saving plan's steps are no transactions.
+    final average = widget.measure == _SpentMeasure.average;
+    Key? rowKeyOf(SpendingEntry e) => switch (_by) {
+      _SpentBy.category => Key('cfSpendingCategory:${e.categoryId}'),
+      _SpentBy.merchant => e.merchantKey == null ? null : Key('cfSpendingMerchant:${e.merchantKey}'),
+      _SpentBy.account => e.accountId == null ? null : Key('cfSpendingAccount:${e.accountId}'),
+      _SpentBy.currency => Key('cfSpendingCurrency:${e.currency}'),
+    };
+    const allKey = Key('cfExpensesCategories');
+    final txNow = average ? {..._txSumsBy(entries, rowKeyOf), ..._txSumsBy(entries, (_) => allKey)} : const <Key, _TxSums>{};
+    final txThen = average && compared != null
+        ? {..._txSumsBy(otherEntries, rowKeyOf), ..._txSumsBy(otherEntries, (_) => allKey)}
+        : const <Key, _TxSums>{};
+    final before = !average ? totalsBefore : <Key, double>{for (final MapEntry(:key, :value) in txThen.entries) key: value.amount / value.count};
+    if (average) {
+      final shown = <_ListRow>[
+        for (final r in rows)
+          if (_perTransaction(txNow[r.key]) case final v?)
+            (key: r.key, avatar: r.avatar, title: r.title, subtitle: r.subtitle, amount: v, share: null, onTap: r.onTap),
+      ];
+      rows
+        ..clear()
+        ..addAll(shown);
+    }
+    // Change and change in percent need days to compare with; without them
+    // the rows go by their amount, in the direction picked.
+    final order = before.isEmpty ? (by: _SpentSort.total, descending: widget.order.descending) : widget.order;
+    // In the order picked: by default the biggest first, and those the
+    // period did not have by what they were.
+    rows.sort(_rowOrder(order, before));
     // By category, the list adds up to the Expenses: the ledger's spending,
-    // less the refunds received, and what no transaction shows.
+    // less the refunds received, and what no transaction shows. Averages add
+    // up to nothing: under them, the average of every transaction listed.
     final footer = <_ListRow>[];
-    if (_by == _SpentBy.category && !widget.narrowed) {
+    if (average) {
+      if (_perTransaction(txNow[allKey]) case final v?) {
+        footer.add((
+          key: allKey,
+          avatar: RowIconBadge(icon: Icons.category_outlined, color: scheme.primary, tint: 0.15),
+          title: s.cfAllTransactions,
+          subtitle: s.cfTransactions(txNow[allKey]!.count),
+          amount: v,
+          share: null,
+          onTap: null,
+        ));
+      }
+    } else if (_by == _SpentBy.category && !widget.narrowed) {
       if (st.refunds >= 0.5) {
         footer.add((
           key: const Key('cfExpensesRefunds'),
@@ -1827,7 +1927,7 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
                         children: [
                           Flexible(
                             child: Text(
-                              byName(_by),
+                              average ? s.cfPerTransactionHeading(byName(_by)) : byName(_by),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
@@ -1842,7 +1942,14 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
               )
             else
               const Spacer(),
-            if (widget.titled && widget.onOrder != null) _SortMenu(order: order, canCompare: before.isNotEmpty, onChanged: widget.onOrder!),
+            if (widget.titled && widget.onOrder != null)
+              _SortMenu(
+                order: order,
+                canCompare: before.isNotEmpty,
+                onChanged: widget.onOrder!,
+                measure: widget.measure,
+                onMeasure: widget.onMeasure,
+              ),
             TextButton(
               key: const Key('cfSpendingManage'),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CategoriesRulesScreen())),
@@ -1852,13 +1959,13 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
         ),
         const SizedBox(height: 4),
         // Rows at nothing are only the days compared with: nothing spent now.
-        if (rows.every((r) => r.amount.abs() < 0.005) && footer.isEmpty && st.expenses.abs() < 0.5)
+        if (average ? rows.isEmpty && footer.isEmpty : rows.every((r) => r.amount.abs() < 0.005) && footer.isEmpty && st.expenses.abs() < 0.5)
           EmptyState(key: const Key('cfSpendingEmpty'), icon: Icons.receipt_long_outlined, message: s.spendingByCategoryEmpty)
         else
           _RowsCard(
             rows: rows,
             footer: footer,
-            total: _by != _SpentBy.category || widget.narrowed
+            total: average || _by != _SpentBy.category || widget.narrowed
                 ? null
                 : (key: const Key('cfExpensesTotalRow'), title: s.legendExpenses, amount: st.expenses),
             locale: widget.locale,
@@ -1866,8 +1973,13 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
             before: before,
             beforeLabel: st.vsLabel,
           ),
+        // What an average is: whatever the grouping.
+        if (average) ...[
+          const SizedBox(height: 10),
+          Footnote(s.cfPerTransactionNote, key: const Key('cfSpendingAverageNote')),
+        ]
         // How the categories add up to the Expenses: under the categories only.
-        if (_by == _SpentBy.category && !widget.narrowed) ...[
+        else if (_by == _SpentBy.category && !widget.narrowed) ...[
           const SizedBox(height: 10),
           Footnote(s.cfExpensesNote(s.legendExpenses, s.cfYearByYear, s.spendingByCategoryTitle), key: const Key('cfSpendingNote')),
         ],
@@ -1893,6 +2005,10 @@ class _FilteredRows extends ConsumerWidget {
   /// Under the card, above the days: what the rows are made of, a row
   /// narrowing further.
   final Widget? breakdown;
+
+  /// Whether the lists show averages per transaction: the card tells the
+  /// average of its rows too.
+  final bool average;
   const _FilteredRows({
     required this.filter,
     required this.entries,
@@ -1901,6 +2017,7 @@ class _FilteredRows extends ConsumerWidget {
     required this.onClear,
     this.title,
     this.breakdown,
+    this.average = false,
   });
 
   @override
@@ -1918,6 +2035,9 @@ class _FilteredRows extends ConsumerWidget {
       (days[e.day] ??= []).add(e);
     }
     final planBadge = RowIconBadge(icon: Icons.savings_outlined, color: Colors.amber.shade700, tint: 0.15);
+    // In averages, what a transaction of the filter costs on average.
+    const all = Key('cfFilterAll');
+    final perTransaction = average ? _perTransaction(_txSumsBy(entries, (_) => all)[all]) : null;
     final avatar = switch (filter.kind) {
       _FilterKind.category => CategoryAvatar(category: byId[filter.key]),
       _FilterKind.merchant => RowIconBadge(icon: Icons.storefront_outlined, color: scheme.outline, tint: 0.15),
@@ -1966,7 +2086,13 @@ class _FilteredRows extends ConsumerWidget {
             contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
             leading: avatar,
             title: title ?? Text(filter.label, style: theme.textTheme.titleMedium),
-            subtitle: Text(s.cfTransactions(entries.length), style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+            subtitle: PrivacySentence(
+              perTransaction == null
+                  ? s.cfTransactions(entries.length)
+                  : '${s.cfTransactions(entries.length)} · ${s.cfAverageShort(privacySlot(0))}',
+              figures: [if (perTransaction != null) money.format(perTransaction)],
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
             trailing: FilledButton.tonal(key: const Key('cfFilterClear'), onPressed: onClear, child: Text(s.cfClearFilter)),
           ),
         ),
