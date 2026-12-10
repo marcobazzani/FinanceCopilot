@@ -2315,14 +2315,28 @@ void main() {
     await tester.tap(find.text('Retirement').first);
     await longSettle(tester);
     // The detail body renders one Slider per asset that has units > 0.
-    // `_OverviewView._load()` awaits three service queries PER asset before
-    // it drops `_loading`, on top of the chart + performance providers, so on
-    // a DB this size the first frame lands well after longSettle's fixed
-    // budget. Wait for the list rather than racing it — the expect below is
-    // unchanged and still fails if the sliders never arrive.
+    // `_OverviewView._load()` awaits its service queries before it drops
+    // `_loading`, on top of the chart + performance providers, so on a DB this
+    // size the first frame lands well after longSettle's fixed budget. Wait
+    // for the loaded page (its objective card) rather than racing it.
+    final objective = find.text('Objective');
+    await pumpUntilFound(tester, objective);
+    // The page scrolls as one, the objective card and the History chart above
+    // the asset rows: on a window this short the sliders start below the fold.
+    // Scroll down to them, then back to the top, where 15F reads the chart.
+    // The page is found from its objective card, which stays built (offstage)
+    // while scrolled away.
+    final pillarPage = find
+        .ancestor(of: find.text('Objective', skipOffstage: false), matching: find.byType(Scrollable, skipOffstage: false))
+        .first;
     final sliders = find.byType(Slider);
-    await pumpUntilFound(tester, sliders);
+    for (var i = 0; i < 10 && sliders.evaluate().isEmpty; i++) {
+      await tester.drag(pillarPage, const Offset(0, -200));
+      await longSettle(tester);
+    }
     expect(sliders, findsAtLeast(1), reason: 'asset slider list should render in the overview');
+    tester.state<ScrollableState>(pillarPage).position.jumpTo(0);
+    await longSettle(tester);
 
     _step('15D. Service-level assign(50%) round-trips through PillarService');
     // Pick a target asset that allSeriesDataProvider actually surfaces in

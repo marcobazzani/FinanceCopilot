@@ -26,6 +26,10 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
   int _loadGeneration = 0;
   final _chartState = _ChartViewState();
 
+  /// The top of the asset rows. A search or the filter chip brings it to the
+  /// top of the page, so what they match is on screen whatever sits above it.
+  final _rowsTopKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -142,6 +146,14 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
     return m;
   }
 
+  void _revealRows() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final top = _rowsTopKey.currentContext;
+      if (!mounted || top == null) return;
+      Scrollable.ensureVisible(top, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     // External mutations to pillar_assets (other windows, service-level
@@ -231,35 +243,10 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
 
     return Column(
       children: [
-        if (pillar != null)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: _ObjectiveCard(
-              pillar: pillar,
-              value: pillarValue,
-              unpricedCount: unpricedCount,
-              performance: performance,
-              locale: locale,
-              baseCurrency: baseCurrency,
-            ),
-          ),
-        if (allAsync.value != null && fractions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: _PillarMarketInvestedChart(
-              pillarId: widget.pillarId,
-              title: s.pillarHistoryTitle,
-              allData: allAsync.value!,
-              fractions: fractions,
-              state: _chartState,
-              locale: locale,
-              language: language,
-              onChanged: () => setState(() {}),
-              s: s,
-            ),
-          ),
+        // Pinned above the page: the search is always at hand, and the rows it
+        // filters are brought into view as it changes.
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: Row(
             children: [
               Expanded(
@@ -270,14 +257,20 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
                     hintText: s.pillarSearchAssets,
                     border: const OutlineInputBorder(),
                   ),
-                  onChanged: (v) => setState(() => _filter = v),
+                  onChanged: (v) {
+                    setState(() => _filter = v);
+                    _revealRows();
+                  },
                 ),
               ),
               const SizedBox(width: 8),
               FilterChip(
                 label: Text(_onlyInPillar ? s.pillarShowInPillarOnly : s.pillarShowAllAssets),
                 selected: _onlyInPillar,
-                onSelected: (v) => setState(() => _onlyInPillar = v),
+                onSelected: (v) {
+                  setState(() => _onlyInPillar = v);
+                  _revealRows();
+                },
               ),
             ],
           ),
@@ -295,72 +288,115 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
               ],
             ),
           ),
+        const Divider(height: 1),
         Expanded(
           child: MobilePullToRefresh(
-            child: ListView(
+            // One scroll view for the whole page: the objective, the history
+            // and the asset rows scroll together, so no window is too short to
+            // reach an asset, and the page scrolls wherever the pointer is.
+            child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
-              children: [
-                // Nothing held, or a filter hiding every held asset.
-                if (visibleRows.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: _rows.isEmpty
-                        ? EmptyState(icon: Icons.pie_chart, message: s.noAssetsYet)
-                        : EmptyState(icon: Icons.search_off, message: s.noResultsFound),
-                  ),
-                for (var i = 0; i < visibleRows.length; i++) ...[
-                  if (i > 0) const Divider(height: 1),
-                  Builder(
-                    builder: (ctx) {
-                      final row = visibleRows[i];
-                      final asset = assetById[row.assetId];
-                      // Null without a price or exchange rate: no slice, no weight.
-                      final assetValue = marketValues[row.assetId];
-                      final sliceValue = assetValue == null ? null : assetValue * (row.total <= 0 ? 0 : row.current / row.total);
-                      final isin = asset?.isin?.trim();
-                      final targetWeight = isin == null ? null : targetWeightByIsin[normaliseIsin(isin)];
-                      final currentWeight = sliceValue == null
-                          ? null
-                          : (pillarValue == null || pillarValue <= 0 ? 0.0 : sliceValue / pillarValue * 100.0);
-                      return _AssetSliderRow(
-                        key: ValueKey('pillar-row-${row.assetId}'),
-                        row: row,
-                        asset: asset,
-                        assetMarketValue: assetValue,
-                        baseCurrency: baseCurrency,
+              slivers: [
+                if (pillar != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: _ObjectiveCard(
+                        pillar: pillar,
+                        value: pillarValue,
+                        unpricedCount: unpricedCount,
+                        performance: performance,
                         locale: locale,
-                        targetWeight: targetWeight,
-                        currentWeight: currentWeight,
-                        onChanged: (newQty) {
-                          // A load that read the database before this move
-                          // must not put the old quantity back.
-                          _loadGeneration++;
-                          setState(() => row.current = newQty);
-                        },
-                        onChangeEnd: () => _commit(row.assetId),
-                        s: s,
-                      );
-                    },
-                  ),
-                ],
-                if (visibleRows.isNotEmpty && pillar?.portfolioModelId != null) ...[
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                    child: Text(s.portfolioDivergenceTitle, style: Theme.of(context).textTheme.titleSmall),
-                  ),
-                  if (targetWeightByIsin.isNotEmpty)
-                    ..._divergenceFooterRows(
-                      context: context,
-                      s: s,
-                      locale: locale,
-                      baseCurrency: baseCurrency,
-                      marketValues: marketValues,
-                      visibleRows: visibleRows,
-                      assetById: assetById,
-                      targetWeightByIsin: targetWeightByIsin,
+                        baseCurrency: baseCurrency,
+                      ),
                     ),
-                ],
+                  ),
+                // On screen as soon as the history is loaded, even with nothing
+                // assigned yet: the first slider move fills it in place instead
+                // of inserting it above the row being dragged.
+                if (allAsync.value != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _PillarMarketInvestedChart(
+                        pillarId: widget.pillarId,
+                        title: s.pillarHistoryTitle,
+                        allData: allAsync.value!,
+                        fractions: fractions,
+                        state: _chartState,
+                        locale: locale,
+                        language: language,
+                        onChanged: () => setState(() {}),
+                        s: s,
+                      ),
+                    ),
+                  ),
+                SliverToBoxAdapter(child: SizedBox(key: _rowsTopKey, height: 8)),
+                SliverList.list(
+                  children: [
+                    // Nothing held, or a filter hiding every held asset.
+                    if (visibleRows.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40),
+                        child: _rows.isEmpty
+                            ? EmptyState(icon: Icons.pie_chart, message: s.noAssetsYet)
+                            : EmptyState(icon: Icons.search_off, message: s.noResultsFound),
+                      ),
+                    for (var i = 0; i < visibleRows.length; i++) ...[
+                      if (i > 0) const Divider(height: 1),
+                      Builder(
+                        builder: (ctx) {
+                          final row = visibleRows[i];
+                          final asset = assetById[row.assetId];
+                          // Null without a price or exchange rate: no slice, no weight.
+                          final assetValue = marketValues[row.assetId];
+                          final sliceValue = assetValue == null ? null : assetValue * (row.total <= 0 ? 0 : row.current / row.total);
+                          final isin = asset?.isin?.trim();
+                          final targetWeight = isin == null ? null : targetWeightByIsin[normaliseIsin(isin)];
+                          final currentWeight = sliceValue == null
+                              ? null
+                              : (pillarValue == null || pillarValue <= 0 ? 0.0 : sliceValue / pillarValue * 100.0);
+                          return _AssetSliderRow(
+                            key: ValueKey('pillar-row-${row.assetId}'),
+                            row: row,
+                            asset: asset,
+                            assetMarketValue: assetValue,
+                            baseCurrency: baseCurrency,
+                            locale: locale,
+                            targetWeight: targetWeight,
+                            currentWeight: currentWeight,
+                            onChanged: (newQty) {
+                              // A load that read the database before this move
+                              // must not put the old quantity back.
+                              _loadGeneration++;
+                              setState(() => row.current = newQty);
+                            },
+                            onChangeEnd: () => _commit(row.assetId),
+                            s: s,
+                          );
+                        },
+                      ),
+                    ],
+                    if (visibleRows.isNotEmpty && pillar?.portfolioModelId != null) ...[
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                        child: Text(s.portfolioDivergenceTitle, style: Theme.of(context).textTheme.titleSmall),
+                      ),
+                      if (targetWeightByIsin.isNotEmpty)
+                        ..._divergenceFooterRows(
+                          context: context,
+                          s: s,
+                          locale: locale,
+                          baseCurrency: baseCurrency,
+                          marketValues: marketValues,
+                          visibleRows: visibleRows,
+                          assetById: assetById,
+                          targetWeightByIsin: targetWeightByIsin,
+                        ),
+                    ],
+                  ],
+                ),
               ],
             ),
           ),
@@ -374,7 +410,9 @@ class _OverviewViewState extends ConsumerState<_OverviewView> {
 /// the per-asset invested series (dashed) and the per-asset market series
 /// (filled), each scaled by the pillar's fraction. Series keys stay
 /// identical to the dashboard's so the smart total (`buildSmartTotalSpots`)
-/// keeps the running total = market value of the pillar's slice.
+/// keeps the running total = market value of the pillar's slice. With nothing
+/// to plot yet the card shows its own "not enough data" state at the same size,
+/// so the first assignment fills it in place.
 class _PillarMarketInvestedChart extends StatelessWidget {
   final String pillarId;
   final String title;
@@ -428,7 +466,6 @@ class _PillarMarketInvestedChart extends StatelessWidget {
           spots: marketTotal,
         ),
     ];
-    if (scaled.isEmpty) return const SizedBox.shrink();
 
     final chart = DashboardChart(
       id: pillarId.hashCode,
