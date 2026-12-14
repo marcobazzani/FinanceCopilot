@@ -665,12 +665,15 @@ class CompositionService {
   }
 
   Future<String?> _fetchHtml(String url) async {
+    final providerPage = url.contains(kProviderHost);
     try {
       final response = await _dio.get<String>(
         url,
         options: Options(
           headers: {
-            'User-Agent': _userAgent,
+            // The provider refuses this client when it claims Chromium (see
+            // kProviderClientUserAgent); the other sources accept either.
+            'User-Agent': providerPage ? kProviderClientUserAgent : _userAgent,
             'Accept-Encoding': 'gzip, deflate',
             'Accept-Language': 'en-US,en;q=0.9',
           },
@@ -682,7 +685,7 @@ class CompositionService {
       return response.data;
     } on DioException catch (e) {
       // On CF-protected provider pages, fall back to WebView fetch
-      if (e.response?.statusCode == 403 && _providerService != null && url.contains(kProviderHost)) {
+      if (e.response?.statusCode == 403 && _providerService != null && providerPage) {
         _log.fine('fetchHtml: Dio 403, trying WebView fetch for $url');
         return await _providerService.fetchHtml(url);
       }

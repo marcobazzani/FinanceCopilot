@@ -116,6 +116,31 @@ class AppDatabase extends _$AppDatabase {
     return File(p.join(dir.path, dbFileName));
   }
 
+  /// Deletes the database [file] and its journal, once its database is closed.
+  /// The connection lives on a background isolate, which can still be letting
+  /// go of the file for a moment after [close] has returned, and Windows
+  /// refuses to delete a file that is open: a refused delete is tried again
+  /// until [patience] has passed. A journal left behind would be replayed onto
+  /// the next database of that name.
+  static Future<void> deleteFile(File file, {Duration patience = const Duration(seconds: 3)}) async {
+    final deadline = DateTime.now().add(patience);
+    for (final path in [
+      file.path,
+      for (final sidecar in const ['-journal', '-wal', '-shm']) '${file.path}$sidecar',
+    ]) {
+      final target = File(path);
+      while (true) {
+        try {
+          if (target.existsSync()) target.deleteSync();
+          break;
+        } on FileSystemException {
+          if (DateTime.now().isAfter(deadline)) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+    }
+  }
+
   @override
   int get schemaVersion => 50;
 
@@ -1294,36 +1319,48 @@ Future<Directory> _tempDirectory() async {
 }
 
 /// Point SQLite's temporary files at the app's cache directory (the native
-/// library itself is bundled by package:sqlite3's build hooks).
-Future<void> _ensureSqliteConfigured() async {
+/// library itself is bundled by package:sqlite3's build hooks), on this
+/// isolate. Returns the directory's path.
+Future<String> _ensureSqliteConfigured() async {
   final cacheDir = await _tempDirectory();
   sqlite3.tempDirectory = cacheDir.path;
+  return cacheDir.path;
 }
 
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    await _ensureSqliteConfigured();
-    final dir = await getApplicationSupportDirectory();
-    if (!await dir.exists()) {
-      _log.info('Creating database directory: ${dir.path}');
-      await dir.create(recursive: true);
-    }
-    final file = File(p.join(dir.path, dbFileName));
-    _log.info('Opening database: ${file.path}');
-    return NativeDatabase(file);
-  });
-}
+LazyDatabase _openConnection() => _openLazily(() async => File(p.join((await getApplicationSupportDirectory()).path, dbFileName)));
 
-LazyDatabase _openAtPath(String path) {
-  return LazyDatabase(() async {
-    await _ensureSqliteConfigured();
-    final file = File(path);
-    final parent = file.parent;
-    if (!await parent.exists()) {
-      _log.info('Creating database directory: ${parent.path}');
-      await parent.create(recursive: true);
-    }
-    _log.info('Opening database at path: $path');
-    return NativeDatabase(file);
-  });
-}
+LazyDatabase _openAtPath(String path) => _openLazily(() async => File(path));
+
+/// The executor the app opens its database [file] with (see [_openLazily]).
+@visibleForTesting
+QueryExecutor openDatabaseFile(File file) => _openLazily(() async => file);
+
+/// Opens the database file [locate] finds on a background isolate, on first
+/// use: its statements run there, so a long query or a slow disk (Windows
+/// scans every file write) never stalls a frame. One connection, no read
+/// pool: a database attached for a merge ([AppDatabase.mergeFromAttachedDb])
+/// is seen only by the connection that attached it.
+LazyDatabase _openLazily(Future<File> Function() locate) => LazyDatabase(() async {
+  final tempPath = await _ensureSqliteConfigured();
+  final file = await locate();
+  final parent = file.parent;
+  if (!await parent.exists()) {
+    _log.info('Creating database directory: ${parent.path}');
+    await parent.create(recursive: true);
+  }
+  _log.info('Opening database: ${file.path}');
+  return NativeDatabase.createInBackground(file, isolateSetup: _useTempDirectory(tempPath), setup: _configureConnection);
+});
+
+/// Package globals are per isolate: SQLite's own temp files (a VACUUM INTO
+/// snapshot builds one) go to the app's cache directory on the database's
+/// isolate too. Built here, away from any other state: the function is sent to
+/// that isolate with everything it captures.
+IsolateSetup _useTempDirectory(String path) => () {
+  sqlite3.tempDirectory = path;
+};
+
+/// A statement that finds the file locked (the closing connection of a
+/// reloaded database finishing its last write) waits for it, instead of
+/// failing at once.
+void _configureConnection(Database database) => database.execute('PRAGMA busy_timeout = 5000');

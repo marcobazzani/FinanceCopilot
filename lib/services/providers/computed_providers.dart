@@ -20,7 +20,8 @@ class PillarAllocationData {
   });
 }
 
-/// Account stats with balances converted to base currency using live rates.
+/// Account stats with balances converted to base currency at today's rates
+/// (the latest stored, see [ExchangeRateService.getLiveRate]).
 final convertedAccountStatsProvider = FutureProvider<Map<int, double?>>((ref) async {
   final accounts = await ref.watch(accountsProvider.future);
   final stats = await ref.watch(accountStatsProvider.future);
@@ -432,7 +433,7 @@ final assetDailyChangesProvider = FutureProvider.family<List<AssetDailyChange>, 
           ? await rateService.getLiveRate(asset.currency, baseCurrency)
           : await rateService.getRate(asset.currency, baseCurrency, today);
       if (currentFx == null) {
-        // No live FX -> we cannot value this asset in base currency. Drop it
+        // No rate for today -> we cannot value this asset in base currency. Drop it
         // from the change list rather than silently report a 1:1 conversion,
         // which would inflate the visible price-change for foreign assets.
         _log.warning('dailyChanges: ${asset.ticker ?? asset.name} - no ${asset.currency}/$baseCurrency rate, skipping');

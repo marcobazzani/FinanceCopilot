@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/manual_edit_tracker.dart';
@@ -32,6 +34,15 @@ const kProviderSearchHost = 'endpoints.investing.com';
 const kProviderBase = 'https://$kProviderHost';
 const kProviderApiBase = 'https://$kProviderApiHost';
 const kProviderSearchBase = 'https://$kProviderSearchHost';
+
+/// The browser the plain HTTP client presents itself as to the provider: a
+/// WebKit page, the one the macOS WebView sends. The provider refuses a
+/// client that claims to be Chromium (in its user agent or its `sec-ch-ua`
+/// hints) without Chromium's TLS handshake, and Dart's handshake is the same
+/// on every platform: claiming Chromium is refused everywhere. That is why the
+/// identity of the WebView itself — Chromium on Windows and Android — is never
+/// borrowed for a plain request without the browser's cookies.
+const kProviderClientUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 
 /// the market data provider exchange name mapping.
 /// Synonyms accepted when filtering search results by exchange. Keys are
@@ -96,11 +107,19 @@ CfSolveAction nextCfSolveAction({
 
 /// Fetches historical prices from the market data provider.
 ///
-/// Uses a headless WebView to solve Cloudflare challenges, then makes
-/// direct API calls with the obtained cookies via Dio.
+/// Asks with a plain HTTP client first: the provider answers it unless it is
+/// challenging clients. Only then a headless WebView solves the Cloudflare
+/// challenge, and the requests go through it (or through the plain client with
+/// its cookies, where the provider accepts that) for the rest of the session.
 class WebMarketDataService extends MarketPriceService {
   static const _requestTimeout = Duration(seconds: 20);
   static const _webViewReadyTimeout = Duration(seconds: 35);
+
+  /// How long after a failed Cloudflare solve no other is started: a solve
+  /// waits up to 30 s for a page that may never load, and every request of a
+  /// sync would otherwise wait for its own. A refresh starts over at once
+  /// (see [syncPrices]).
+  static const _solveRetryAfter = Duration(minutes: 5);
 
   final Dio _dio;
   final Future<String?> Function(Uri)? _pageFetcher;
@@ -119,6 +138,15 @@ class WebMarketDataService extends MarketPriceService {
 
   /// True after Dio gets a 403 — all subsequent fetches use JS fetch.
   bool _dioBlocked = false;
+
+  /// True once a plain request without the browser was not answered with JSON
+  /// (a challenge, a refusal, no connection): the session then asks through
+  /// the headless WebView, as [_webViewFetch] always did before. A refresh asks
+  /// plainly again (see [syncPrices]).
+  bool _directBlocked = false;
+
+  /// When the last Cloudflare solve failed (see [_solveRetryAfter]).
+  DateTime? _solveFailedAt;
 
   /// Stops the Cloudflare solve in flight (timers + waiters); see [dispose].
   void Function()? _abortSolve;
@@ -173,6 +201,48 @@ class WebMarketDataService extends MarketPriceService {
   // Headless WebView: solve CF + make API calls in same browser context
   // ──────────────────────────────────────────────
 
+  /// The WebView2 environment the headless pages run in, on Windows; null
+  /// elsewhere, and where it could not be created (the default one is used
+  /// then, as before). Its user data lives in the app's local data folder:
+  /// WebView2 otherwise keeps it next to the executable, and where that folder
+  /// is not writable (the app unpacked under Program Files) no page ever
+  /// loads. Created once, for every instance.
+  static Future<WebViewEnvironment?>? _environment;
+
+  /// The cookies of [_environment]'s pages, read in that same environment: the
+  /// default cookie store on Windows belongs to the default environment, a
+  /// second browser with other cookies.
+  static CookieManager? _environmentCookies;
+
+  static Future<WebViewEnvironment?> _webViewEnvironment() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return Future.value();
+    return _environment ??= _createEnvironment();
+  }
+
+  static Future<WebViewEnvironment?> _createEnvironment() async {
+    try {
+      final cache = await getApplicationCacheDirectory();
+      final environment = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(userDataFolder: p.join(cache.path, 'WebView2')),
+      );
+      _environmentCookies = CookieManager.instance(webViewEnvironment: environment);
+      return environment;
+    } catch (e) {
+      _log.warning('WebView2 environment not created, using the default one: $e');
+      return null;
+    }
+  }
+
+  static CookieManager get _cookies => _environmentCookies ?? CookieManager.instance();
+
+  /// Test seam: forgets the Windows WebView2 environment, so the next solve
+  /// creates it again.
+  @visibleForTesting
+  static void resetWebViewEnvironmentForTest() {
+    _environment = null;
+    _environmentCookies = null;
+  }
+
   /// Whether the WebView is ready (CF solved, not expired).
   bool get _isWebViewReady {
     final readyAt = _webViewReadyAt;
@@ -187,7 +257,7 @@ class WebMarketDataService extends MarketPriceService {
     _webViewController = controller;
     _webViewReadyAt = DateTime.now();
     try {
-      final cookieManager = CookieManager.instance();
+      final cookieManager = _cookies;
       // Collect cookies from both www and api domains
       final merged = <String, String>{};
       for (final domain in ['$kProviderBase/', '$kProviderApiBase/']) {
@@ -207,11 +277,13 @@ class WebMarketDataService extends MarketPriceService {
 
   /// Ensure WebView is running and CF is solved.
   /// After solving, probes Dio once to check if it works or gets 403.
+  /// Within [_solveRetryAfter] of a failed solve, says no at once.
   Future<bool> _ensureWebView() async {
     if (_disposed) return false;
     if (_isWebViewReady) return true;
     final inFlight = _cfSolving;
     if (inFlight != null) return inFlight.future;
+    if (_solveFailedAt case final failedAt? when DateTime.now().difference(failedAt) < _solveRetryAfter) return false;
     final solving = Completer<bool>();
     _cfSolving = solving;
     var result = false;
@@ -241,6 +313,7 @@ class WebMarketDataService extends MarketPriceService {
       _log.warning('_ensureWebView: CF solve failed: $e');
       result = false;
     } finally {
+      _solveFailedAt = result ? null : DateTime.now();
       solving.complete(result);
       _cfSolving = null;
     }
@@ -319,6 +392,7 @@ class WebMarketDataService extends MarketPriceService {
       _webView = null;
       _webViewController = null;
     }
+    final environment = await _webViewEnvironment();
     // Disposed while the old WebView was torn down: a new one would leak.
     if (_disposed) return false;
     _dioBlocked = false; // reset — will probe after solve
@@ -359,7 +433,7 @@ class WebMarketDataService extends MarketPriceService {
           return;
         }
         try {
-          final cookies = await CookieManager.instance().getCookies(url: WebUri('$kProviderApiBase/'));
+          final cookies = await _cookies.getCookies(url: WebUri('$kProviderApiBase/'));
           if (cookies.any((c) => c.name == 'cf_clearance')) {
             cookiePoll?.cancel();
             _log.info('cf_clearance obtained, returning to api root...');
@@ -372,6 +446,7 @@ class WebMarketDataService extends MarketPriceService {
     }
 
     final webView = _webView = HeadlessInAppWebView(
+      webViewEnvironment: environment,
       // Start on the api host so subsequent fetch() calls are same-origin.
       initialUrlRequest: URLRequest(url: WebUri('$kProviderApiBase/')),
       initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
@@ -499,6 +574,12 @@ class WebMarketDataService extends MarketPriceService {
 
   /// Fetch HTML via the WebView's JS context (bypasses CF for pages like
   /// the provider's equities pages that block plain Dio). Used by CompositionService.
+  ///
+  /// Asked with [InAppWebViewController.callAsyncJavaScript], which waits for
+  /// the page's fetch on every platform: on Windows `evaluateJavascript` hands
+  /// back the pending promise as nothing, so it alone never returned a page
+  /// there. `evaluateJavascript` stays the fallback where the first gives no
+  /// page, as in [_fetchViaJsFetch].
   Future<String?> fetchHtml(String url) async {
     if (!_isWebViewReady) {
       final ok = await _ensureWebView().timeout(_webViewReadyTimeout, onTimeout: () => false);
@@ -507,6 +588,22 @@ class WebMarketDataService extends MarketPriceService {
     // Read once, after the wait above: a re-solve or dispose nulls the field.
     final controller = _webViewController;
     if (controller == null) return null;
+    String? page(Object? value) => value is String && value.isNotEmpty ? value : null;
+    try {
+      final result = await controller
+          .callAsyncJavaScript(
+            functionBody:
+                '''
+          const r = await fetch('$url');
+          if (!r.ok) return null;
+          return await r.text();
+        ''',
+          )
+          .timeout(_requestTimeout);
+      if (page(result?.value) case final html?) return html;
+    } catch (e) {
+      _log.fine('fetchHtml: $url -> $e');
+    }
     try {
       final result = await controller
           .evaluateJavascript(
@@ -522,32 +619,37 @@ class WebMarketDataService extends MarketPriceService {
       ''',
           )
           .timeout(_requestTimeout);
-      return result is String && result.isNotEmpty ? result : null;
+      return page(result);
     } catch (e) {
       _log.fine('fetchHtml: $url -> $e');
       return null;
     }
   }
 
-  /// Headers that mimic a real browser's XHR call (from Edge HAR analysis).
+  /// Headers that mimic a real browser's XHR call (from Edge HAR analysis),
+  /// without the `sec-ch-ua` client hints: they claim Chromium, which the
+  /// provider refuses from a client without Chromium's TLS handshake (see
+  /// [kProviderClientUserAgent]).
   static const _browserHeaders = {
     'Accept': '*/*',
     'Accept-Language': 'en-US,en;q=0.9',
     'Origin': kProviderBase,
     'Referer': '$kProviderBase/',
     'Domain-Id': 'www',
-    'sec-ch-ua': '"Chromium";v="131", "Not-A.Brand";v="24"',
-    'sec-ch-ua-mobile': '?0',
-    'sec-ch-ua-platform': '"Windows"',
     'sec-fetch-dest': 'empty',
     'sec-fetch-mode': 'cors',
     'sec-fetch-site': 'same-site',
   };
 
   /// Make a CF-protected API call.
-  /// Tries Dio first (faster, supports parallel). If Dio gets 403 (e.g. TLS
-  /// fingerprinting on Windows), switches permanently to JS fetch via headless
-  /// WebView for the rest of the session.
+  ///
+  /// Asked plainly first ([_fetchDirect]): no browser is started while the
+  /// provider answers that way — a headless WebView costs seconds to start
+  /// (WebView2 on Windows most of all) and runs every request through its
+  /// page. Once a plain request is refused, the session goes through the
+  /// WebView: Dio with its cookies where the provider accepts that (403 e.g.
+  /// where the WebView's identity is Chromium, see [kProviderClientUserAgent]),
+  /// else JS fetch in its page.
   Future<Map<String, dynamic>?> _webViewFetch(String url, {String domainId = 'www'}) async {
     // The [jsFetchOverride] test seam replaces the transport wholesale, so
     // there is no WebView to get ready and no Cloudflare challenge to solve.
@@ -555,6 +657,11 @@ class WebMarketDataService extends MarketPriceService {
     // would just get null from the readiness gate.
     if (_jsFetchOverride != null) {
       return _fetchViaJsFetch(url, domainId: domainId).timeout(_requestTimeout, onTimeout: () => null);
+    }
+
+    if (!_directBlocked) {
+      final direct = await _fetchDirect(url, domainId: domainId);
+      if (direct != null) return direct;
     }
 
     // Ensure WebView is ready (solves CF, caches cookies, probes Dio)
@@ -571,6 +678,37 @@ class WebMarketDataService extends MarketPriceService {
     return _fetchWithDioThenJs(url, domainId: domainId).timeout(_requestTimeout, onTimeout: () => null);
   }
 
+  /// [url] asked by the plain client without the browser's cookies, as a
+  /// WebKit page would ask it ([_browserHeaders], [kProviderClientUserAgent]).
+  /// Null when the answer is not JSON — a challenge, a refusal, an error, no
+  /// connection — and then [_directBlocked]: the rest of the session asks
+  /// through the WebView.
+  Future<Map<String, dynamic>?> _fetchDirect(String url, {required String domainId}) async {
+    String? failure;
+    try {
+      final response = await _dio
+          .get<Object?>(
+            url,
+            options: Options(
+              responseType: ResponseType.json,
+              headers: {..._browserHeaders, 'Domain-Id': domainId, 'User-Agent': kProviderClientUserAgent},
+            ),
+          )
+          .timeout(_requestTimeout);
+      final data = response.data;
+      if (data is Map<String, dynamic>) return data;
+      if (data is Map) return Map<String, dynamic>.from(data);
+      failure = 'no JSON answer';
+    } on DioException catch (e) {
+      failure = '${e.response?.statusCode ?? e.type.name}';
+    } catch (e) {
+      failure = '$e';
+    }
+    if (!_directBlocked) _log.info('Direct request: $failure - using the WebView for the rest of the session');
+    _directBlocked = true;
+    return null;
+  }
+
   @visibleForTesting
   Future<Map<String, dynamic>?> fetchWithDioThenJsForTest(
     String url, {
@@ -580,9 +718,8 @@ class WebMarketDataService extends MarketPriceService {
   Future<Map<String, dynamic>?> _fetchWithDioThenJs(String url, {String domainId = 'www'}) async {
     try {
       final headers = Map<String, String>.from(_browserHeaders);
-      headers['User-Agent'] = _cfUserAgent.isNotEmpty
-          ? _cfUserAgent
-          : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      // The WebView's own identity: its clearance cookie is only good with it.
+      headers['User-Agent'] = _cfUserAgent.isNotEmpty ? _cfUserAgent : kProviderClientUserAgent;
       if (_cfCookieStr.isNotEmpty) {
         headers['Cookie'] = _cfCookieStr;
       }
@@ -1009,9 +1146,7 @@ class WebMarketDataService extends MarketPriceService {
         url.toString(),
         options: Options(
           headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-                'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'User-Agent': kProviderClientUserAgent,
             'Accept': 'text/html,application/xhtml+xml',
             'Accept-Language': 'en-US,en;q=0.9',
           },
@@ -1505,8 +1640,18 @@ class WebMarketDataService extends MarketPriceService {
 
   /// Provider data, not an edit: the writes (prices, provider caches, the
   /// names of assets still showing their raw identifier) are automatic.
+  ///
+  /// [forceToday] is the user's refresh: it also asks the provider again
+  /// whatever failed before (a refused plain request, a failed Cloudflare
+  /// solve), at once.
   @override
-  Future<void> syncPrices({bool forceToday = false}) => automaticWrites(() => _syncAllPrices(forceToday: forceToday));
+  Future<void> syncPrices({bool forceToday = false}) {
+    if (forceToday) {
+      _directBlocked = false;
+      _solveFailedAt = null;
+    }
+    return automaticWrites(() => _syncAllPrices(forceToday: forceToday));
+  }
 
   Future<void> _syncAllPrices({required bool forceToday}) async {
     try {
@@ -1587,9 +1732,9 @@ class WebMarketDataService extends MarketPriceService {
         return;
       }
 
-      // Step 2: Ensure WebView is ready (solves CF if needed)
-      final cfOk = await _ensureWebView();
-      if (!cfOk) {
+      // Step 2: where the provider refuses plain requests, the WebView must be
+      // ready (solves CF if needed): there is no fetching without it.
+      if (_directBlocked && !await _ensureWebView()) {
         _log.warning('syncPrices: could not solve Cloudflare, aborting');
         return;
       }

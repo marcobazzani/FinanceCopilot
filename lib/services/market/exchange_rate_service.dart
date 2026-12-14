@@ -22,8 +22,8 @@ const backfillCurrenciesSql =
 final _log = getLogger('ExchangeRateService');
 
 /// Caches exchange rates in the DB.
-/// Uses the market data provider for live and sync rates.
-/// Historical lookups read from the DB.
+/// Uses the market data provider to sync them ([syncRates]); every lookup,
+/// today's rate included, reads the DB.
 class ExchangeRateService {
   final AppDatabase _db;
   final WebMarketDataService? _providerService;
@@ -49,6 +49,13 @@ class ExchangeRateService {
 
   ExchangeRateService(this._db, {WebMarketDataService? providerService}) : _providerService = providerService;
 
+  /// Whether this service has stored today's rates from the provider yet. The
+  /// first sync of each run of the app always asks, so today's rate is as of
+  /// the app's start (an earlier run may have stored it hours ago, and the
+  /// screens read the stored rate, see [getLiveRate]); later syncs skip a day
+  /// already stored, unless forced.
+  bool _storedThisRun = false;
+
   // ──────────────────────────────────────────────
   // Sync
   // ──────────────────────────────────────────────
@@ -72,7 +79,7 @@ class ExchangeRateService {
       final now = DateTime.now();
       final storeDate = DateTime(now.year, now.month, now.day);
 
-      if (!force && lastDate != null && !lastDate.isBefore(storeDate)) {
+      if (!force && _storedThisRun && lastDate != null && !lastDate.isBefore(storeDate)) {
         _log.info('syncRates: already up to date (last=${formatYmd(lastDate)})');
         return;
       }
@@ -96,6 +103,7 @@ class ExchangeRateService {
             batch.insert(_db.exchangeRates, c, onConflict: DoUpdate((_) => c));
           }
         });
+        _storedThisRun = true;
         _log.info('syncRates: stored ${companions.length} rates for ${formatYmd(storeDate)}');
       }
     } catch (e, stack) {
@@ -263,20 +271,16 @@ class ExchangeRateService {
   // Live rate (today)
   // ──────────────────────────────────────────────
 
-  /// Get today's live rate via the market data provider. Falls back to stored DB rate.
-  Future<double?> getLiveRate(String from, String to) async {
-    if (from == to) return 1.0;
+  /// Today's rate: the latest one stored, on or before now. Read from the
+  /// database only — [syncRates] stores today's rates at every start of the
+  /// app and at every refresh — so no screen waits on the market data
+  /// provider for it. Asking the provider here held every total built on a
+  /// position in another currency for as long as it took to answer: seconds
+  /// where it is reached through the headless WebView, minutes where it cannot
+  /// be reached at all. Null when no rate is stored.
+  Future<double?> getLiveRate(String from, String to) => getRate(from, to, DateTime.now());
 
-    if (_providerService != null) {
-      final rate = await _providerService.getLiveFxRate(from, to);
-      if (rate != null) return rate;
-    }
-
-    // Fallback to latest stored rate
-    return getRate(from, to, DateTime.now());
-  }
-
-  /// Convert [amount] using today's live rate (live fetch, then DB fallback).
+  /// Convert [amount] at today's rate ([getLiveRate]).
   /// Returns null when no rate is available — callers must surface or skip.
   Future<double?> convertLive(double amount, String from, String to) async {
     if (from == to) return amount;

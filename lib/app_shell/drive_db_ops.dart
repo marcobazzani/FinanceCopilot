@@ -351,8 +351,7 @@ extension _AppShellDriveDbOps on _AppShellState {
     // after a failure, since the closed instance cannot be used any more.
     try {
       await ref.read(databaseProvider).close();
-      final file = File(await DbTransferService.dbPath);
-      if (file.existsSync()) file.deleteSync();
+      await AppDatabase.deleteFile(File(await DbTransferService.dbPath));
     } catch (e, st) {
       _log.severe('Wipe DB failed', e, st);
       ref.read(dbReloadTrigger.notifier).state++;
