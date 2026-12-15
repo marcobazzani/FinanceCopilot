@@ -16,11 +16,14 @@
 @Tags(['live'])
 library;
 
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:logging/logging.dart';
 
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
@@ -52,6 +55,26 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   late AppDatabase db;
+
+  /// What the market data service logged during the test: a failure shows
+  /// why a request came back empty (a refusal, a script error in the page).
+  late List<String> transportLog;
+  late StreamSubscription<LogRecord> logging;
+  late Level previousLevel;
+
+  setUp(() {
+    transportLog = [];
+    previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    logging = Logger.root.onRecord
+        .where((r) => r.loggerName == 'WebMarketDataService')
+        .listen((r) => transportLog.add('${r.level.name} ${r.message}${r.error == null ? '' : ' ${r.error}'}'));
+  });
+
+  tearDown(() async {
+    await logging.cancel();
+    Logger.root.level = previousLevel;
+  });
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -122,10 +145,15 @@ void main() {
     });
     final (hits, prices, euroDollar) = got;
 
-    expect(solves, 0, reason: 'the provider refused a plain request: every session now starts the WebView (seconds on Windows)');
-    expect(hits, greaterThan(0), reason: 'instrument search');
-    expect(prices, greaterThan(5), reason: 'the price history of the holding');
-    expect(euroDollar, inInclusiveRange(0.5, 2.0), reason: "today's EUR/USD");
+    expect(
+      solves,
+      0,
+      reason: 'the provider refused a plain request: every session now starts the WebView (seconds on Windows)\n${transportLog.join('\n')}',
+    );
+    final log = transportLog.join('\n');
+    expect(hits, greaterThan(0), reason: 'instrument search\n$log');
+    expect(prices, greaterThan(5), reason: 'the price history of the holding\n$log');
+    expect(euroDollar, inInclusiveRange(0.5, 2.0), reason: "today's EUR/USD\n$log");
   });
 
   for (final (way, refuseAll) in [
@@ -147,9 +175,10 @@ void main() {
       final (hits, prices, euroDollar) = got;
 
       expect(refused, isNotEmpty, reason: 'a plain request was tried, and refused');
-      expect(hits, greaterThan(0), reason: 'instrument search');
-      expect(prices, greaterThan(5), reason: 'the price history of the holding');
-      expect(euroDollar, inInclusiveRange(0.5, 2.0), reason: "today's EUR/USD");
+      final log = transportLog.join('\n');
+      expect(hits, greaterThan(0), reason: 'instrument search\n$log');
+      expect(prices, greaterThan(5), reason: 'the price history of the holding\n$log');
+      expect(euroDollar, inInclusiveRange(0.5, 2.0), reason: "today's EUR/USD\n$log");
     });
   }
 }
