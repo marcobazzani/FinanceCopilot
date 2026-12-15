@@ -8,6 +8,7 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
+import 'package:finance_copilot/services/classification/rule_service.dart' show RuleInput;
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/widgets/category_ui.dart';
 import 'package:finance_copilot/ui/widgets/edit_form_fields.dart';
@@ -354,7 +355,11 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
           ),
         );
         if (_createMerchantRule && _categoryId != null && tx.merchantKey != null) {
-          await ref.read(ruleServiceProvider).create(matchType: RuleMatchType.merchantKey, pattern: tx.merchantKey!, categoryId: _categoryId!);
+          // The rule decides this row from now on, ahead of older rules:
+          // re-applying the rules keeps what was chosen here.
+          await ref
+              .read(ruleServiceProvider)
+              .learnFrom(RuleInput.of(tx), matchType: RuleMatchType.merchantKey, pattern: tx.merchantKey!, categoryId: _categoryId!);
           ref.read(rulesDirtyProvider.notifier).state = true;
         }
       } else {

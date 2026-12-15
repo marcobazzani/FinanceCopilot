@@ -94,6 +94,80 @@ class CompiledRule {
   }
 }
 
+/// Rules in evaluation order, indexed so that a row is tested only against
+/// the rules that can match it: a merchant rule only against rows with its
+/// key, an entry-type rule only against rows of its type. Text rules
+/// (contains, regex) are tested against every row. [firstMatch] finds the
+/// same rule a test of every rule in order would.
+class RuleSet {
+  /// Evaluation order: the first matching one decides.
+  final List<CompiledRule> rules;
+  final _byMerchantKey = <String, List<int>>{};
+  final _byEntryKind = <String, List<int>>{};
+  final _text = <int>[];
+
+  RuleSet(this.rules) {
+    for (var i = 0; i < rules.length; i++) {
+      final r = rules[i];
+      switch (r.rule.matchType) {
+        case RuleMatchType.merchantKey:
+          (_byMerchantKey[r._pattern] ??= []).add(i);
+        case RuleMatchType.entryKind:
+          (_byEntryKind[r._pattern] ??= []).add(i);
+        case RuleMatchType.contains:
+        case RuleMatchType.regex:
+          _text.add(i);
+      }
+    }
+  }
+
+  /// The active rules of [all], kept in the order given.
+  factory RuleSet.active(Iterable<AutoCategorizationRule> all) => RuleSet([
+    for (final r in all)
+      if (r.isActive) CompiledRule(r),
+  ]);
+
+  /// The first rule, in evaluation order, that matches [t]; null when none
+  /// does.
+  CompiledRule? firstMatch(RuleInput t) {
+    var best = -1;
+    void scan(List<int>? candidates) {
+      if (candidates == null) return;
+      for (final i in candidates) {
+        if (best != -1 && i >= best) return;
+        if (rules[i].matches(t)) {
+          best = i;
+          return;
+        }
+      }
+    }
+
+    final key = t.merchantKey;
+    if (key != null) scan(_byMerchantKey[key]);
+    final kind = t.entryKind;
+    if (kind != null) scan(_byEntryKind[kind.name]);
+    scan(_text);
+    return best == -1 ? null : rules[best];
+  }
+}
+
+/// What [RuleService.learnFrom] did to make its rule decide the row it was
+/// learned from, with what undoing it takes.
+class LearnedRule {
+  final int id;
+
+  /// The rule did not exist before: undoing deletes it.
+  final bool created;
+
+  /// The category an existing rule had before it was given the new one.
+  final int? previousCategoryId;
+
+  /// The evaluation order before an existing rule was moved ahead.
+  final List<int>? previousOrder;
+
+  const LearnedRule({required this.id, required this.created, this.previousCategoryId, this.previousOrder});
+}
+
 class RuleService {
   final AppDatabase _db;
   RuleService(this._db);
@@ -142,6 +216,9 @@ class RuleService {
   Future<List<AutoCategorizationRule>> getActive() => _ordered(activeOnly: true).get();
 
   Future<List<CompiledRule>> compileActive() async => (await getActive()).map(CompiledRule.new).toList();
+
+  /// The active rules, ready to find the one that decides each row.
+  Future<RuleSet> activeRuleSet() async => RuleSet(await compileActive());
 
   Future<AutoCategorizationRule?> getById(int id) => (_db.select(_db.autoCategorizationRules)..where((r) => r.id.equals(id))).getSingleOrNull();
 
@@ -238,6 +315,74 @@ class RuleService {
         .getSingle();
     return row.read<int>('m') + 1;
   }
+
+  /// Store the rule learned from classifying [row] as [categoryId] and make
+  /// it the rule that decides [row], so that the latest choice keeps winning
+  /// over older rules, also when everything is re-applied. When the first
+  /// active rule matching [row] gives it another category:
+  /// - with the same match, pattern and scope, that rule takes [categoryId]
+  ///   instead of getting a duplicate;
+  /// - otherwise the learned rule (new, or an equivalent one reused) moves
+  ///   right before it.
+  /// A rule that does not match [row] is only created, last like any other.
+  Future<LearnedRule> learnFrom(
+    RuleInput row, {
+    required RuleMatchType matchType,
+    required String pattern,
+    required int categoryId,
+    int? accountId,
+    RuleDirection direction = RuleDirection.any,
+  }) => _db.transaction(() async {
+    final ordered = await getAll();
+    final first = RuleSet.active(ordered).firstMatch(row)?.rule;
+    final learned = AutoCategorizationRule(
+      id: -1,
+      pattern: normalizePattern(matchType, pattern),
+      categoryId: categoryId,
+      priority: 0,
+      isActive: true,
+      createdAt: DateTime.now(),
+      matchType: matchType,
+      accountId: accountId,
+      direction: direction,
+    );
+    final overrides =
+        first != null && first.categoryId != categoryId && isValidPattern(matchType, pattern) && CompiledRule(learned).matches(row);
+    if (overrides && _sameMatch(first, learned)) {
+      await update(first.id, AutoCategorizationRulesCompanion(categoryId: Value(categoryId)));
+      _log.info('learnFrom: rule ${first.id} (${matchType.name}="${learned.pattern}") → category $categoryId, was ${first.categoryId}');
+      return LearnedRule(id: first.id, created: false, previousCategoryId: first.categoryId);
+    }
+    final existing = await findEquivalent(
+      matchType: matchType,
+      pattern: pattern,
+      categoryId: categoryId,
+      accountId: accountId,
+      direction: direction,
+    );
+    final id = await create(matchType: matchType, pattern: pattern, categoryId: categoryId, accountId: accountId, direction: direction);
+    final created = existing == null;
+    if (!overrides) return LearnedRule(id: id, created: created);
+    final order = [for (final r in ordered) r.id];
+    final at = order.indexOf(id);
+    // An equivalent rule already ahead was only off: switched on, it decides.
+    if (at != -1 && at < order.indexOf(first.id)) return LearnedRule(id: id, created: created);
+    final moved = [...order]..remove(id);
+    moved.insert(moved.indexOf(first.id), id);
+    await reorder(moved);
+    _log.info('learnFrom: rule $id moved before rule ${first.id}');
+    return LearnedRule(id: id, created: created, previousOrder: created ? null : order);
+  });
+
+  /// Same match type, pattern, account, direction and amount bounds: two
+  /// such rules match exactly the same rows.
+  static bool _sameMatch(AutoCategorizationRule a, AutoCategorizationRule b) =>
+      a.matchType == b.matchType &&
+      a.pattern == b.pattern &&
+      a.accountId == b.accountId &&
+      a.direction == b.direction &&
+      a.amountMin == b.amountMin &&
+      a.amountMax == b.amountMax;
 
   Future<bool> update(int id, AutoCategorizationRulesCompanion companion) async {
     if (companion.pattern.present || companion.matchType.present) {

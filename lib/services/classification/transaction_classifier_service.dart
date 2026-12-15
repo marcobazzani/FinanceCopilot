@@ -23,7 +23,7 @@ class ClassifyResult {
   final int scanned;
 
   /// Rows whose category actually changed (set by a rule or cleared because
-  /// the ledger now explains them).
+  /// the ledger now explains them, or because no rule matches them any more).
   final int changed;
   final int viaRules;
 
@@ -35,18 +35,36 @@ class ClassifyResult {
   /// are not counted).
   final int uncategorizedAfter;
 
+  /// Rows that lost a category no rule gives them any more.
+  final int cleared;
+
   const ClassifyResult({
     required this.scanned,
     required this.changed,
     required this.viaRules,
     required this.excluded,
     required this.uncategorizedAfter,
+    this.cleared = 0,
   });
 
   static const empty = ClassifyResult(scanned: 0, changed: 0, viaRules: 0, excluded: 0, uncategorizedAfter: 0);
 
   @override
-  String toString() => 'ClassifyResult(scanned=$scanned changed=$changed rules=$viaRules excluded=$excluded left=$uncategorizedAfter)';
+  String toString() =>
+      'ClassifyResult(scanned=$scanned changed=$changed rules=$viaRules excluded=$excluded left=$uncategorizedAfter cleared=$cleared)';
+}
+
+/// Categorized rows that no active rule matches, of one merchant (or, for
+/// rows without a merchant key, one description) and one category. Their
+/// category was set by hand, or by a rule since deleted, changed or turned
+/// off.
+class UnmatchedGroup {
+  /// What the rows are called: the counterparty, else the merchant key, else
+  /// the description.
+  final String label;
+  final int categoryId;
+  final List<int> ids;
+  const UnmatchedGroup({required this.label, required this.categoryId, required this.ids});
 }
 
 /// Uncategorized transactions sharing one merchant key.
@@ -204,12 +222,20 @@ class TransactionClassifierService {
   /// [overwrite] = false: only rows without a category are touched.
   /// [overwrite] = true: rows matching a rule get that category even if they
   /// already had one; rows matching nothing keep whatever they have.
-  Future<ClassifyResult> classifyAll({int? accountId, bool overwrite = false}) async {
-    final rules = await _rules.compileActive();
+  Future<ClassifyResult> classifyAll({int? accountId, bool overwrite = false}) => _classify(accountId: accountId, overwrite: overwrite);
+
+  /// [classifyAll] with overwrite, which in the same pass clears the
+  /// category of the rows of [clearUnmatched] that no rule matches: the ones
+  /// the user chose not to keep among [categorizedWithoutRule].
+  Future<ClassifyResult> reapplyAll({int? accountId, Set<int> clearUnmatched = const {}}) =>
+      _classify(accountId: accountId, overwrite: true, clearUnmatched: clearUnmatched);
+
+  Future<ClassifyResult> _classify({int? accountId, required bool overwrite, Set<int> clearUnmatched = const {}}) async {
+    final rules = await _rules.activeRuleSet();
     final ledger = await loadLedger();
 
     final byCategory = <int?, List<int>>{};
-    var scanned = 0, viaRules = 0, excluded = 0, leftover = 0;
+    var scanned = 0, viaRules = 0, excluded = 0, leftover = 0, cleared = 0;
     for (final tx in ledger.transactions) {
       if (accountId != null && tx.accountId != accountId) continue;
       if (ledger.isExcluded(tx)) {
@@ -219,16 +245,15 @@ class TransactionClassifierService {
       }
       if (!overwrite && tx.categoryId != null) continue;
       scanned++;
-      int? cat;
-      final input = RuleInput.of(tx);
-      for (final r in rules) {
-        if (r.matches(input)) {
-          cat = r.categoryId;
-          break;
-        }
-      }
+      final cat = rules.firstMatch(RuleInput.of(tx))?.categoryId;
       if (cat == null) {
-        if (tx.categoryId == null) leftover++;
+        if (tx.categoryId != null && clearUnmatched.contains(tx.id)) {
+          cleared++;
+          (byCategory[null] ??= []).add(tx.id);
+          leftover++;
+        } else if (tx.categoryId == null) {
+          leftover++;
+        }
         continue;
       }
       if (cat == tx.categoryId) continue;
@@ -254,9 +279,49 @@ class TransactionClassifierService {
       viaRules: viaRules,
       excluded: excluded,
       uncategorizedAfter: leftover,
+      cleared: cleared,
     );
     _log.info('classifyAll(account=$accountId overwrite=$overwrite): $result');
     return result;
+  }
+
+  /// The categorized rows, among those taking part, that no active rule
+  /// matches: re-applying the rules to everything leaves them as they are
+  /// unless told to clear them (see [classifyAll]).
+  Future<List<UnmatchedGroup>> categorizedWithoutRule({int? accountId}) async =>
+      unmatchedGroupsOf(await loadLedger(), await _rules.activeRuleSet(), accountId: accountId);
+
+  /// See [categorizedWithoutRule]: the biggest groups first.
+  static List<UnmatchedGroup> unmatchedGroupsOf(LedgerSnapshot ledger, RuleSet rules, {int? accountId}) {
+    final groups = <(bool, String, int), ({String label, List<int> ids})>{};
+    for (final t in ledger.participating) {
+      final cat = t.categoryId;
+      if (cat == null || (accountId != null && t.accountId != accountId)) continue;
+      if (rules.firstMatch(RuleInput.of(t)) != null) continue;
+      final key = t.merchantKey;
+      final keyed = key != null && key.isNotEmpty;
+      final group = groups[(keyed, keyed ? key : t.description, cat)] ??= (label: t.counterparty ?? (keyed ? key : t.description), ids: <int>[]);
+      group.ids.add(t.id);
+    }
+    return [
+      for (final MapEntry(key: (_, _, cat), value: g) in groups.entries) UnmatchedGroup(label: g.label, categoryId: cat, ids: g.ids),
+    ]..sort((a, b) {
+      final n = b.ids.length.compareTo(a.ids.length);
+      return n != 0 ? n : a.label.compareTo(b.label);
+    });
+  }
+
+  /// For each active rule, how many rows taking part it would classify now:
+  /// those it is the first matching rule of. A rule missing from the map
+  /// classifies none (it matches nothing, or rules before it take all its
+  /// rows).
+  static Map<int, int> coverageOf(LedgerSnapshot ledger, RuleSet rules) {
+    final out = <int, int>{};
+    for (final t in ledger.participating) {
+      final id = rules.firstMatch(RuleInput.of(t))?.rule.id;
+      if (id != null) out[id] = (out[id] ?? 0) + 1;
+    }
+    return out;
   }
 
   /// Set (or clear) the category on specific rows.

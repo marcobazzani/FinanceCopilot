@@ -1462,11 +1462,29 @@ class AppStrings {
   String get reclassifyEverything => _it ? 'Riapplica le regole a tutto' : 'Re-apply rules to everything';
   String get reclassifyEverythingTitle => _it ? 'Riapplicare le regole a tutto?' : 'Re-apply rules to everything?';
   String get reclassifyEverythingBody => _it
-      ? 'Le regole sovrascriveranno la categoria di tutte le transazioni a cui corrispondono, anche quelle già classificate. Le transazioni senza regola corrispondente restano come sono.'
-      : 'Rules will overwrite the category of every transaction they match, including already-categorized ones. Transactions matching no rule are left as they are.';
+      ? 'Le regole sovrascriveranno la categoria di tutte le transazioni a cui corrispondono, anche quelle già classificate.'
+      : 'Rules will overwrite the category of every transaction they match, including already-categorized ones.';
+  String categorizedWithoutRuleIntro(int n) => _it
+      ? '${n == 1 ? '1 transazione non corrisponde' : '$n transazioni non corrispondono'} a nessuna regola: la categoria è stata messa a mano, oppure veniva da una regola poi cancellata, modificata o disattivata. Spunta quelle da tenere: le altre restano senza categoria.'
+      : '${n == 1 ? '1 transaction matches' : '$n transactions match'} no rule: the category was set by hand, or came from a rule since deleted, changed or turned off. Tick the ones to keep: the others become uncategorized.';
+  String get keepAllCategories => _it ? 'Tienile tutte' : 'Keep them all';
   String classifyResultSnack(int changed, int left) => _it
       ? (changed == 1 ? 'Classificata 1 transazione, $left senza categoria' : 'Classificate $changed transazioni, $left senza categoria')
       : (changed == 1 ? 'Classified 1 transaction, $left uncategorized' : 'Classified $changed transactions, $left uncategorized');
+  String reclassifyResultSnack(int classified, int cleared, int left) => _it
+      ? '${classified == 1 ? 'Classificata 1 transazione' : 'Classificate $classified transazioni'}, categoria tolta a $cleared, $left senza categoria'
+      : 'Classified ${classified == 1 ? '1 transaction' : '$classified transactions'}, category removed from $cleared, $left uncategorized';
+  String get searchRulesHint =>
+      _it ? 'Cerca per valore, categoria, conto o tipo di movimento' : 'Search by pattern, category, account or entry type';
+  String rulesSortedBy(String by) => _it ? 'Ordinate per: $by' : 'Sorted by: $by';
+  String get ruleSortApplication => _it ? 'Ordine di applicazione' : 'Order of application';
+  String get ruleSortPattern => _it ? 'Valore (A-Z)' : 'Pattern (A-Z)';
+  String get ruleSortCategory => _it ? 'Categoria' : 'Category';
+  String get ruleSortCoverage => _it ? 'Transazioni coperte (prima le meno)' : 'Transactions covered (fewest first)';
+  String get rulePositionTooltip => _it ? 'Posizione nell\'ordine di applicazione' : 'Position in the order of application';
+  String get ruleCoverageTooltip => _it
+      ? 'Transazioni che questa regola classificherebbe adesso: per ognuna decide la prima regola che corrisponde'
+      : 'Transactions this rule would classify now: for each one, the first matching rule decides';
   String get createRuleForMerchant => _it ? 'Crea una regola per questa controparte' : 'Create a rule for this merchant';
   String createRuleForMerchantHint(String merchant, int n) => _it
       ? 'Le transazioni di "$merchant" ($n) riceveranno questa categoria a ogni classificazione'

@@ -10,14 +10,18 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/rule_transfer_service.dart';
+import 'package:finance_copilot/services/classification/transaction_classifier_service.dart' show UnmatchedGroup;
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/widgets/category_edit_dialog.dart';
 import 'package:finance_copilot/ui/screens/classification/classification_wizard_screen.dart';
+import 'package:finance_copilot/ui/screens/classification/reapply_rules_dialog.dart';
 import 'package:finance_copilot/ui/screens/classification/rule_edit_dialog.dart';
+import 'package:finance_copilot/ui/screens/classification/rule_list_order.dart';
 import 'package:finance_copilot/ui/widgets/category_ui.dart';
 import 'package:finance_copilot/ui/widgets/empty_state.dart';
 import 'package:finance_copilot/ui/widgets/global_app_bar_actions.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
+import 'package:finance_copilot/ui/widgets/search_field.dart';
 import 'package:finance_copilot/ui/widgets/swipe_to_delete.dart';
 import 'package:finance_copilot/utils/dialogs.dart';
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
@@ -39,6 +43,10 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> w
   bool _showArchived = false;
   bool _busy = false;
 
+  // Kept here, not in the tab, so that they outlive a switch of tab.
+  final _ruleSearch = TextEditingController();
+  RuleSort _ruleSort = RuleSort.application;
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +59,7 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> w
   @override
   void dispose() {
     _tabs.dispose();
+    _ruleSearch.dispose();
     super.dispose();
   }
 
@@ -99,7 +108,13 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> w
       body: TabBarView(
         controller: _tabs,
         children: [
-          _RulesTab(busy: _busy, onRun: _run),
+          _RulesTab(
+            busy: _busy,
+            onRun: _run,
+            search: _ruleSearch,
+            sort: _ruleSort,
+            onSort: (v) => setState(() => _ruleSort = v),
+          ),
           _CategoriesTab(showArchived: _showArchived, onToggleArchived: (v) => setState(() => _showArchived = v)),
         ],
       ),
@@ -110,24 +125,38 @@ class _CategoriesRulesScreenState extends ConsumerState<CategoriesRulesScreen> w
 
   Future<void> _run({required bool overwrite}) async {
     final s = ref.read(appStringsProvider);
+    final classifier = ref.read(transactionClassifierServiceProvider);
+    var clear = const <int>{};
     if (overwrite) {
-      final ok = await showConfirmDialog(
-        context,
-        title: s.reclassifyEverythingTitle,
-        content: s.reclassifyEverythingBody,
-        confirmLabel: s.reclassifyEverything,
-        cancelLabel: s.cancel,
-      );
-      if (!ok) return;
+      // What no rule gives a category is listed first: the user keeps it, or
+      // it goes with the rest of the re-application.
+      setState(() => _busy = true);
+      final List<UnmatchedGroup> unmatched;
+      try {
+        unmatched = await classifier.categorizedWithoutRule();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      if (!mounted) return;
+      final answer = await showReapplyRulesDialog(context, ref, unmatched);
+      if (answer == null || !mounted) return;
+      clear = answer;
     }
     // Read before the (long) run: the screen may be closed by the time it
     // ends, its ref unusable, and the applied rules are no longer "changed".
     final dirty = ref.read(rulesDirtyProvider.notifier);
     setState(() => _busy = true);
     try {
-      final r = await ref.read(transactionClassifierServiceProvider).classifyAll(overwrite: overwrite);
+      final r = overwrite ? await classifier.reapplyAll(clearUnmatched: clear) : await classifier.classifyAll();
       dirty.state = false;
-      if (mounted) showInfoSnack(context, s.classifyResultSnack(r.changed, r.uncategorizedAfter));
+      if (mounted) {
+        showInfoSnack(
+          context,
+          r.cleared > 0
+              ? s.reclassifyResultSnack(r.viaRules, r.cleared, r.uncategorizedAfter)
+              : s.classifyResultSnack(r.changed, r.uncategorizedAfter),
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -242,7 +271,10 @@ mixin _PendingOrder<W extends ConsumerStatefulWidget> on ConsumerState<W> {
 class _RulesTab extends ConsumerStatefulWidget {
   final bool busy;
   final Future<void> Function({required bool overwrite}) onRun;
-  const _RulesTab({required this.busy, required this.onRun});
+  final TextEditingController search;
+  final RuleSort sort;
+  final ValueChanged<RuleSort> onSort;
+  const _RulesTab({required this.busy, required this.onRun, required this.search, required this.sort, required this.onSort});
 
   @override
   ConsumerState<_RulesTab> createState() => _RulesTabState();
@@ -261,102 +293,215 @@ class _RulesTabState extends ConsumerState<_RulesTab> with _PendingOrder {
     final dirty = ref.watch(rulesDirtyProvider);
     final progress = ref.watch(classificationProgressProvider(null)).value;
 
-    return MobilePullToRefresh(
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
-        children: [
-          if (dirty)
-            Card(
-              key: const Key('rulesDirtyBanner'),
-              color: theme.colorScheme.tertiaryContainer,
-              child: ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: Text(s.rulesChangedBanner),
-              ),
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (dirty)
+          Card(
+            key: const Key('rulesDirtyBanner'),
+            color: theme.colorScheme.tertiaryContainer,
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: Text(s.rulesChangedBanner),
             ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (progress != null && progress.uncategorized > 0)
-                FilledButton.icon(
-                  key: const Key('openWizard'),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ClassificationWizardScreen())),
-                  icon: const Icon(Icons.auto_fix_high),
-                  label: Text(s.reviewUncategorizedCount(progress.uncategorized)),
-                ),
-              FilledButton.tonalIcon(
-                key: const Key('classifyUncategorized'),
-                onPressed: busy ? null : () => onRun(overwrite: false),
-                icon: const Icon(Icons.play_arrow),
-                label: Text(s.classifyUncategorized),
-              ),
-              OutlinedButton.icon(
-                key: const Key('reclassifyEverything'),
-                onPressed: busy ? null : () => onRun(overwrite: true),
-                icon: const Icon(Icons.replay),
-                label: Text(s.reclassifyEverything),
-              ),
-              if (busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-            ],
           ),
-          if (progress != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                s.wizardProgress(progress.categorized, progress.total, (progress.fraction * 100).round()),
-                style: theme.textTheme.bodySmall,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (progress != null && progress.uncategorized > 0)
+              FilledButton.icon(
+                key: const Key('openWizard'),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ClassificationWizardScreen())),
+                icon: const Icon(Icons.auto_fix_high),
+                label: Text(s.reviewUncategorizedCount(progress.uncategorized)),
               ),
+            FilledButton.tonalIcon(
+              key: const Key('classifyUncategorized'),
+              onPressed: busy ? null : () => onRun(overwrite: false),
+              icon: const Icon(Icons.play_arrow),
+              label: Text(s.classifyUncategorized),
             ),
-          const Divider(),
-          if (rules.isEmpty)
+            OutlinedButton.icon(
+              key: const Key('reclassifyEverything'),
+              onPressed: busy ? null : () => onRun(overwrite: true),
+              icon: const Icon(Icons.replay),
+              label: Text(s.reclassifyEverything),
+            ),
+            if (busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          ],
+        ),
+        if (progress != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              s.wizardProgress(progress.categorized, progress.total, (progress.fraction * 100).round()),
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        const Divider(),
+        if (rules.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SearchField(
+                    key: const Key('rulesSearch'),
+                    controller: widget.search,
+                    hintText: s.searchRulesHint,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                _RuleSortMenu(sort: widget.sort, onChanged: widget.onSort, s: s),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    if (rules.isEmpty) {
+      return MobilePullToRefresh(
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(12),
+          children: [
+            header,
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: EmptyState(icon: Icons.rule, message: s.noRulesYet),
-            )
-          else
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: rules.length,
-              // onReorderItem already delivers the post-removal target index.
-              onReorderItem: (from, to) async {
-                final ids = rules.map((r) => r.id).toList();
-                final moved = ids.removeAt(from);
-                ids.insert(to, moved);
-                final svc = ref.read(ruleServiceProvider);
-                final dirty = ref.read(rulesDirtyProvider.notifier);
-                await saveOrder(ids, () => svc.reorder(ids));
-                dirty.state = true;
-              },
-              itemBuilder: (ctx, i) {
-                final r = rules[i];
-                return _RuleTile(
-                  key: ValueKey('rule_${r.id}'),
-                  index: i,
-                  rule: r,
-                  category: byId[r.categoryId],
-                  accountName: r.accountId == null ? null : (accounts[r.accountId] ?? '#${r.accountId}'),
-                  s: s,
-                );
-              },
             ),
-        ],
+          ],
+        ),
+      );
+    }
+
+    String? accountOf(AutoCategorizationRule r) => r.accountId == null ? null : (accounts[r.accountId] ?? '#${r.accountId}');
+    final coverage = ref.watch(ruleCoverageProvider).value;
+    final shown = shownRules(
+      rules,
+      query: widget.search.text,
+      sort: widget.sort,
+      coverage: coverage ?? const {},
+      labels: (r) {
+        final c = byId[r.categoryId];
+        return (pattern: _patternLabel(r, s), category: c == null ? '' : categoryLabel(c, s), account: accountOf(r));
+      },
+    );
+    final position = {for (var i = 0; i < rules.length; i++) rules[i].id: i + 1};
+    // Only the order of application can be dragged: in any other the place
+    // a rule is dropped at means nothing.
+    final draggable = widget.sort == RuleSort.application;
+
+    // One scrollable for the header and the rules: built as they scroll into
+    // view, and a dragged rule scrolls the list along.
+    return MobilePullToRefresh(
+      child: ReorderableListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(12),
+        buildDefaultDragHandles: false,
+        header: header,
+        footer: shown.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: EmptyState(icon: Icons.search_off, message: s.noResultsFound),
+              )
+            : null,
+        itemCount: shown.length,
+        // onReorderItem already delivers the post-removal target index.
+        onReorderItem: (from, to) async {
+          final ids = moveWithin([for (final r in rules) r.id], [for (final r in shown) r.id], from, to);
+          final svc = ref.read(ruleServiceProvider);
+          final dirty = ref.read(rulesDirtyProvider.notifier);
+          await saveOrder(ids, () => svc.reorder(ids));
+          dirty.state = true;
+        },
+        itemBuilder: (ctx, i) {
+          final r = shown[i];
+          return _RuleTile(
+            key: ValueKey('rule_${r.id}'),
+            index: i,
+            draggable: draggable,
+            position: position[r.id]!,
+            coverage: !r.isActive || coverage == null ? null : coverage[r.id] ?? 0,
+            rule: r,
+            category: byId[r.categoryId],
+            accountName: accountOf(r),
+            s: s,
+          );
+        },
       ),
     );
   }
 }
 
+/// A rule's pattern as the list shows it: an entry type by its name.
+String _patternLabel(AutoCategorizationRule rule, AppStrings s) => rule.matchType == RuleMatchType.entryKind
+    ? s.entryKindName(BankEntryKind.values.firstWhere((k) => k.name == rule.pattern, orElse: () => BankEntryKind.unknown))
+    : rule.pattern;
+
+/// The order of the rules list (see [RuleSort]).
+class _RuleSortMenu extends StatelessWidget {
+  final RuleSort sort;
+  final ValueChanged<RuleSort> onChanged;
+  final AppStrings s;
+  const _RuleSortMenu({required this.sort, required this.onChanged, required this.s});
+
+  String _name(RuleSort v) => switch (v) {
+    RuleSort.application => s.ruleSortApplication,
+    RuleSort.pattern => s.ruleSortPattern,
+    RuleSort.category => s.ruleSortCategory,
+    RuleSort.coverage => s.ruleSortCoverage,
+  };
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<RuleSort>(
+    key: const Key('rulesSort'),
+    tooltip: s.rulesSortedBy(_name(sort)),
+    icon: const Icon(Icons.sort),
+    onSelected: onChanged,
+    itemBuilder: (_) => [
+      for (final v in RuleSort.values)
+        CheckedPopupMenuItem<RuleSort>(
+          key: Key('rulesSort:${v.name}'),
+          value: v,
+          checked: v == sort,
+          child: Text(_name(v)),
+        ),
+    ],
+  );
+}
+
 class _RuleTile extends ConsumerWidget {
+  /// Where the tile sits in the list shown (what a drag reports).
   final int index;
+
+  /// Dragging moves the rule in the order of application.
+  final bool draggable;
+
+  /// 1-based place in the order of application, shown when not [draggable].
+  final int position;
+
+  /// Transactions the rule would classify now; null for a rule turned off
+  /// (it classifies none) or while they are counted.
+  final int? coverage;
   final AutoCategorizationRule rule;
   final Category? category;
   final String? accountName;
   final AppStrings s;
-  const _RuleTile({super.key, required this.index, required this.rule, required this.category, required this.accountName, required this.s});
+  const _RuleTile({
+    super.key,
+    required this.index,
+    required this.draggable,
+    required this.position,
+    required this.coverage,
+    required this.rule,
+    required this.category,
+    required this.accountName,
+    required this.s,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -368,21 +513,33 @@ class _RuleTile extends ConsumerWidget {
       if (rule.amountMin != null) '≥ ${amtFmt.format(rule.amountMin)}',
       if (rule.amountMax != null) '≤ ${amtFmt.format(rule.amountMax)}',
     ];
-    final patternLabel = rule.matchType == RuleMatchType.entryKind
-        ? s.entryKindName(BankEntryKind.values.firstWhere((k) => k.name == rule.pattern, orElse: () => BankEntryKind.unknown))
-        : rule.pattern;
+    final covered = coverage;
 
     return SwipeToDelete.custom(
       key: ValueKey('dismiss_rule_${rule.id}'),
       confirmAndDelete: () => confirmAndDeleteRule(context, ref, rule),
       child: ListTile(
-        leading: ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_handle)),
+        leading: draggable
+            ? ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_handle))
+            : Tooltip(
+                message: s.rulePositionTooltip,
+                child: SizedBox(
+                  width: 36,
+                  child: Text(
+                    '$position',
+                    key: ValueKey('rulePosition_${rule.id}'),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: theme.textTheme.labelMedium,
+                  ),
+                ),
+              ),
         title: Text.rich(
           TextSpan(
             children: [
               TextSpan(text: '${s.ruleMatchTypeName(rule.matchType)}: ', style: theme.textTheme.bodySmall),
               TextSpan(
-                text: patternLabel,
+                text: _patternLabel(rule, s),
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ],
@@ -397,6 +554,19 @@ class _RuleTile extends ConsumerWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(scope.join(' · '), style: theme.textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            if (covered != null) ...[
+              const SizedBox(width: 8),
+              Tooltip(
+                message: s.ruleCoverageTooltip,
+                child: Text(
+                  s.transactionCount(covered),
+                  key: ValueKey('ruleCoverage_${rule.id}'),
+                  // A rule that classifies nothing is worth a look: it matches
+                  // nothing, or rules before it take all its transactions.
+                  style: theme.textTheme.bodySmall?.copyWith(color: covered == 0 ? theme.colorScheme.error : null),
+                ),
               ),
             ],
           ],

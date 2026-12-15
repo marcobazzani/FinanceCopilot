@@ -9,7 +9,7 @@ import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
-import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerRole, ledgerDayKey;
+import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerResolution, LedgerRole, ledgerDayKey;
 import 'package:finance_copilot/services/domain/entry_pairing.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/accounts_total.dart';
@@ -32,6 +32,7 @@ import 'package:finance_copilot/ui/widgets/income_split_dialog.dart';
 import 'package:finance_copilot/ui/widgets/mobile_pull_to_refresh.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
 import 'package:finance_copilot/ui/widgets/row_icon_badge.dart';
+import 'package:finance_copilot/ui/widgets/search_field.dart';
 import 'package:finance_copilot/ui/widgets/selection/selectable_item.dart';
 import 'package:finance_copilot/ui/widgets/selection/selection_action_bar.dart';
 import 'package:finance_copilot/ui/widgets/selection/selection_controller.dart';
@@ -95,21 +96,24 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   // a change always yields a new instance and busts the cache by identity.
   List<Transaction>? _memoTxns;
   TransactionFilter? _memoFilter;
-  AdjustmentInputs? _memoAdj;
+  LedgerResolution? _memoResolution;
   _ComposedLedger? _memoComposed;
 
   _ComposedLedger _composeEntriesCached(
     List<Transaction> transactions, {
-    required AdjustmentInputs? adjInputs,
+    required LedgerResolution? resolution,
     required AppStrings s,
   }) {
-    if (_memoComposed != null && identical(_memoTxns, transactions) && identical(_memoFilter, _filter) && identical(_memoAdj, adjInputs)) {
+    if (_memoComposed != null &&
+        identical(_memoTxns, transactions) &&
+        identical(_memoFilter, _filter) &&
+        identical(_memoResolution, resolution)) {
       return _memoComposed!;
     }
-    final result = _composeEntries(transactions, adjInputs: adjInputs, s: s);
+    final result = _composeEntries(transactions, resolution: resolution, s: s);
     _memoTxns = transactions;
     _memoFilter = _filter;
-    _memoAdj = adjInputs;
+    _memoResolution = resolution;
     _memoComposed = result;
     return result;
   }
@@ -153,16 +157,18 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     final converted = _isReadOnly ? ref.watch(convertedAccountStatsProvider).value : null;
     final baseCurrency = _isReadOnly ? ref.watch(baseCurrencyProvider).value : null;
 
-    // Adjustment inputs (extraordinary events). Used in BOTH views: anchor /
-    // reimbursement / financed adjustments are tied to real transactions
-    // (which belong to a specific account), so they annotate matching rows in
-    // single-account view too. Synthetic "Saving for X" spread rows have no
-    // account and are materialized ONLY in the merged All-accounts view.
+    // Adjustment inputs (extraordinary events): whether the ledger offers the
+    // Adjustment filter.
     final adjInputs = ref.watch(adjustmentInputsProvider).value;
-    // Each row's category, and which rows take one: the ledger's roles, null
-    // until they have loaded.
+    // How the whole ledger explains its rows: which ones an event accounts
+    // for (its badge, and out of the totals), the synthetic "Saving for X"
+    // rows (merged All-accounts view only: they have no account), and which
+    // rows take a category. Resolved on every account's rows, never on this
+    // account's alone: a row here can be the other leg of a transfer, which
+    // is never an adjustment. Null until it has loaded.
+    final resolution = ref.watch(ledgerResolutionProvider).value;
     final categoriesById = ref.watch(categoriesByIdProvider);
-    final roles = ref.watch(ledgerRolesProvider).value;
+    final roles = resolution?.roles;
 
     return ListenableBuilder(
       listenable: _selection,
@@ -175,7 +181,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
         // standalone transaction rows render as selectable items.
         List<int> visibleIds = const [];
         txStream.whenData((transactions) {
-          final composed = _composeEntriesCached(transactions, adjInputs: adjInputs, s: s);
+          final composed = _composeEntriesCached(transactions, resolution: resolution, s: s);
           visibleIds = [
             for (final e in composed.entries)
               if (e is _TxEntry) e.tx.id,
@@ -239,23 +245,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               // Search bar
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: TextField(
+                child: SearchField(
                   controller: _searchCtrl,
-                  decoration: InputDecoration(
-                    hintText: s.searchTransactions,
-                    prefixIcon: const Icon(Icons.search),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                    suffixIcon: _filter.containsText.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _filter = _filter.copyWith(containsText: ''));
-                            },
-                          )
-                        : null,
-                  ),
+                  hintText: s.searchTransactions,
                   onChanged: (v) => setState(() => _filter = _filter.copyWith(containsText: v)),
                 ),
               ),
@@ -296,9 +288,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
 
                     // Single source of truth: search + collapse + adjustments +
                     // structured filter (see _composeEntries). Cached so it runs
-                    // at most once per (txns, query, filter, adjInputs) change —
+                    // at most once per (txns, query, filter, resolution) change —
                     // not twice per build, and not on selection-only rebuilds.
-                    final composed = _composeEntriesCached(transactions, adjInputs: adjInputs, s: s);
+                    final composed = _composeEntriesCached(transactions, resolution: resolution, s: s);
                     final entries = composed.entries;
                     final annotatedTxIds = composed.annotatedTxIds;
 

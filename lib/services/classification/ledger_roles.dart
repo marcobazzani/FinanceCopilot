@@ -18,7 +18,8 @@ enum LedgerRole {
   /// Same-account pair netting to zero (charge + reversal).
   noOp,
 
-  /// Anchor / entry / reimbursement of an extraordinary event.
+  /// Anchor / entry / reimbursement of an extraordinary event: never a row
+  /// that is already a transfer, a no-op or cancelled.
   adjustment,
 
   /// `status == cancelled`.
@@ -32,10 +33,42 @@ const _declaredTransferKinds = {BankEntryKind.cardTopUp, BankEntryKind.fxExchang
 
 int ledgerDayKey(DateTime d) => DateTime(d.year, d.month, d.day).millisecondsSinceEpoch;
 
-/// Resolve the [LedgerRole] of every structurally-explained row, using the
-/// exact same deterministic logic as the All-Accounts ledger view
-/// ([pairTransactions] + [resolveAdjustments]). Pure: no IO.
-Map<int, LedgerRole> resolveLedgerRoles({required List<Transaction> transactions, required AdjustmentInputs adjustments}) {
+/// How the ledger explains its rows. Resolved over the whole ledger and read
+/// by every view (each account's ledger, All accounts, categorization,
+/// spending), so that a row is explained the same way everywhere.
+class LedgerResolution {
+  /// The structural role of every row the ledger explains.
+  final Map<int, LedgerRole> roles;
+
+  /// The transfer and no-op pairs, the ones a ledger collapses into one row
+  /// when both legs are in view.
+  final TxPairing pairing;
+
+  /// The rows an extraordinary event accounts for, each with its label.
+  final Map<int, String> adjustmentLabels;
+
+  /// The synthetic "Saving for X" rows: the scheduled steps of spread events
+  /// no transaction accounts for.
+  final List<SavingScheduleItem> savingItems;
+
+  const LedgerResolution({required this.roles, required this.pairing, required this.adjustmentLabels, required this.savingItems});
+}
+
+/// Resolve how the ledger explains each of [transactions]: the whole ledger,
+/// never one account's rows, since the other leg of a transfer is in another
+/// account. Pairs come first: a cancelled row, a transfer (a pair across
+/// accounts, a card top-up, an FX exchange) and a no-op are never an
+/// adjustment. An event's anchor, entries and reimbursements only match the
+/// rows nothing else explains ([resolveAdjustments]: same day, cents and
+/// sign, the oldest first). Labels default to the event's name. Pure: no IO.
+LedgerResolution resolveLedger({
+  required List<Transaction> transactions,
+  required AdjustmentInputs adjustments,
+  AdjLabel? adjustedLabel,
+  AdjLabel? reimbLabel,
+  AdjLabel? savingForLabel,
+  AdjLabel? financedLabel,
+}) {
   final roles = <int, LedgerRole>{};
 
   for (final t in transactions) {
@@ -56,33 +89,32 @@ Map<int, LedgerRole> resolveLedgerRoles({required List<Transaction> transactions
     roles.putIfAbsent(p.outflowId, () => LedgerRole.noOp);
   }
 
-  if (adjustments.events.isNotEmpty) {
-    for (final id in _resolveAdjustments(transactions, adjustments).annotatedTxIds.keys) {
-      roles.putIfAbsent(id, () => LedgerRole.adjustment);
-    }
-  }
-  return roles;
-}
-
-/// The ledger's synthetic "Saving for X" rows: the scheduled steps of spread
-/// events no transaction accounts for, exactly as the All-Accounts ledger
-/// shows them ([resolveAdjustments]). Pure: no IO.
-List<SavingScheduleItem> resolveSavingItems({required List<Transaction> transactions, required AdjustmentInputs adjustments}) =>
-    adjustments.events.isEmpty ? const [] : _resolveAdjustments(transactions, adjustments).savingItems;
-
-/// [resolveAdjustments] over [transactions], labels left as the event names:
-/// the one resolution [resolveLedgerRoles] and [resolveSavingItems] read.
-AdjustmentResolution _resolveAdjustments(List<Transaction> transactions, AdjustmentInputs adjustments) {
+  if (adjustments.events.isEmpty) return LedgerResolution(roles: roles, pairing: pairing, adjustmentLabels: const {}, savingItems: const []);
   String same(String n) => n;
-  return resolveAdjustments(
+  final resolved = resolveAdjustments(
     events: adjustments.events,
     entriesByEvent: adjustments.entriesByEvent,
     reimbursementsByEvent: adjustments.reimbursementsByEvent,
-    transactions: transactions,
+    transactions: [
+      for (final t in transactions)
+        if (!roles.containsKey(t.id)) t,
+    ],
     dayKey: ledgerDayKey,
-    adjustedLabel: same,
-    reimbLabel: same,
-    savingForLabel: same,
-    financedLabel: same,
+    adjustedLabel: adjustedLabel ?? same,
+    reimbLabel: reimbLabel ?? same,
+    savingForLabel: savingForLabel ?? same,
+    financedLabel: financedLabel ?? same,
   );
+  for (final id in resolved.annotatedTxIds.keys) {
+    roles[id] = LedgerRole.adjustment;
+  }
+  return LedgerResolution(roles: roles, pairing: pairing, adjustmentLabels: resolved.annotatedTxIds, savingItems: resolved.savingItems);
 }
+
+/// The [LedgerRole] of every row the ledger explains (see [resolveLedger]).
+Map<int, LedgerRole> resolveLedgerRoles({required List<Transaction> transactions, required AdjustmentInputs adjustments}) =>
+    resolveLedger(transactions: transactions, adjustments: adjustments).roles;
+
+/// The ledger's synthetic "Saving for X" rows (see [resolveLedger]).
+List<SavingScheduleItem> resolveSavingItems({required List<Transaction> transactions, required AdjustmentInputs adjustments}) =>
+    adjustments.events.isEmpty ? const [] : resolveLedger(transactions: transactions, adjustments: adjustments).savingItems;

@@ -23,9 +23,18 @@ enum _RuleScope { merchant, contains, entryKind, onlyThis }
 
 /// One applied classification, kept for exact undo.
 class ClassifyStep {
+  /// The rule this step created: undo deletes it.
   final int? ruleId;
   final Set<int> changedIds;
-  const ClassifyStep({required this.ruleId, required this.changedIds});
+
+  /// An existing rule this step gave another category: undo gives it back
+  /// [ruleCategoryBefore].
+  final ({int ruleId, int categoryId})? ruleCategoryBefore;
+
+  /// The evaluation order before this step moved an existing rule ahead.
+  final List<int>? ruleOrderBefore;
+
+  const ClassifyStep({required this.ruleId, required this.changedIds, this.ruleCategoryBefore, this.ruleOrderBefore});
 }
 
 /// The classification card: one transaction of a merchant [group] (the
@@ -393,29 +402,34 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
           return;
         }
         final before = await clf.uncategorizedIds();
-        final ruleSvc = ref.read(ruleServiceProvider);
-        final reused = await ruleSvc.findEquivalent(
-          matchType: draft.matchType,
-          pattern: draft.pattern,
-          categoryId: cat,
-          accountId: draft.accountId,
-          direction: draft.direction,
-        );
-        final ruleId = await ruleSvc.create(
-          matchType: draft.matchType,
-          pattern: draft.pattern,
-          categoryId: cat,
-          accountId: draft.accountId,
-          direction: draft.direction,
-        );
+        // The rule is put where it decides this row: the latest choice wins
+        // over older rules, also when everything is re-applied.
+        final learned = await ref
+            .read(ruleServiceProvider)
+            .learnFrom(
+              RuleInput.of(tx),
+              matchType: draft.matchType,
+              pattern: draft.pattern,
+              categoryId: cat,
+              accountId: draft.accountId,
+              direction: draft.direction,
+            );
+        final ruleId = learned.id;
         final result = await clf.classifyAll(overwrite: false);
         final after = await clf.uncategorizedIds();
         final changed = before.difference(after);
         if (from != null && from != cat) {
           changed.addAll(await clf.recategorizeMatching(CompiledRule(draft.copyWith(id: ruleId)), fromCategoryId: from));
         }
-        // Undo deletes the rule only if this step created it.
-        widget.onApplied?.call(ClassifyStep(ruleId: reused == null ? ruleId : null, changedIds: changed));
+        final categoryBefore = learned.previousCategoryId;
+        widget.onApplied?.call(
+          ClassifyStep(
+            ruleId: learned.created ? ruleId : null,
+            changedIds: changed,
+            ruleCategoryBefore: categoryBefore == null ? null : (ruleId: ruleId, categoryId: categoryBefore),
+            ruleOrderBefore: learned.previousOrder,
+          ),
+        );
         _log.info('wizard: rule $ruleId (${draft.matchType.name}="${draft.pattern}") → $result');
         if (mounted) showInfoSnack(context, s.wizardApplied(changed.length));
       }

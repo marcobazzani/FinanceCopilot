@@ -2,13 +2,14 @@ part of 'account_detail_screen.dart';
 
 extension _AccountDetailListBuilders on _AccountDetailScreenState {
   /// Single source of truth for the rendered ledger: applies text search,
-  /// collapses no-op/transfer pairs, resolves event adjustments, merges
-  /// synthetic saving rows (merged view only), then applies the structured
-  /// kind/date/amount filter. Used by both the rendered list and the
-  /// selection ("select all") id snapshot so they never diverge.
+  /// collapses the whole ledger's no-op/transfer pairs, reads the event
+  /// adjustments of the whole ledger's resolution, merges synthetic saving
+  /// rows (merged view only), then applies the structured kind/date/amount
+  /// filter. Used by both the rendered list and the selection ("select all")
+  /// id snapshot so they never diverge.
   _ComposedLedger _composeEntries(
     List<Transaction> transactions, {
-    required AdjustmentInputs? adjInputs,
+    required LedgerResolution? resolution,
     required AppStrings s,
   }) {
     // Text constraints (contains / doesn't-contain) apply to the raw
@@ -20,36 +21,19 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
             return _filter.textMatches('${t.description} ${t.descriptionFull ?? ''} ${t.amount}');
           }).toList();
 
-    final txEntries = _buildEntries(
-      filtered: searched,
-      detectTransfers: _isReadOnly,
-      detectNoOps: true,
-      dayKey: ledgerDayKey,
-    );
+    final txEntries = _buildEntries(filtered: searched, collapseTransfers: _isReadOnly, pairing: resolution?.pairing);
 
-    // Resolved on the whole ledger, not on the rows the search kept: which
-    // transaction an event accounts for — and so which of its scheduled
-    // entries are left as synthetic saving rows — never depends on the search.
-    final AdjustmentResolution? adj = (adjInputs != null)
-        ? resolveAdjustments(
-            events: adjInputs.events,
-            entriesByEvent: adjInputs.entriesByEvent,
-            reimbursementsByEvent: adjInputs.reimbursementsByEvent,
-            transactions: transactions,
-            dayKey: ledgerDayKey,
-            adjustedLabel: s.adjustedForLabel,
-            reimbLabel: s.reimbForLabel,
-            savingForLabel: s.savingForLabel,
-            financedLabel: s.financedForLabel,
-          )
-        : null;
-    final annotatedTxIds = adj?.annotatedTxIds ?? const <int, String>{};
+    // Read from the whole ledger's resolution: which transaction an event
+    // accounts for — and so which of its scheduled entries are left as
+    // synthetic saving rows — never depends on the search, nor on the account
+    // shown.
+    final annotatedTxIds = resolution?.adjustmentLabels ?? const <int, String>{};
 
     // Synthetic "Saving for X" spread rows: merged All-accounts view only
     // (no account), each in its spread event's currency. The text constraints
     // match them over what they show: their label and amount. Insert by date
     // (desc), preserving same-day order.
-    final savingItems = (adj != null && _isReadOnly) ? adj.savingItems : const <SavingScheduleItem>[];
+    final savingItems = (resolution != null && _isReadOnly) ? resolution.savingItems : const <SavingScheduleItem>[];
     final savingEntries = <_AdjustmentEntry>[
       for (final item in savingItems)
         if (!_filter.hasTextFilter || _filter.textMatches('${s.savingForLabel(item.eventName)} ${item.amount}'))
@@ -137,38 +121,37 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     };
   }
 
-  List<_Entry> _buildEntries({
-    required List<Transaction> filtered,
-    required bool detectTransfers,
-    required bool detectNoOps,
-    required int Function(DateTime) dayKey,
-  }) {
-    if ((!detectTransfers && !detectNoOps) || filtered.length < 2) {
+  /// [filtered] as ledger rows, a pair of [pairing] collapsed into one row
+  /// when both of its legs are in view: the whole ledger's pairs, never pairs
+  /// found among the rows shown. A transfer's other leg is in another account
+  /// (and may be hidden by a search), so pairing one account's rows alone
+  /// would make a no-op of a top-up and the payment it funded. Transfers
+  /// collapse only where both legs show: the merged All-accounts view
+  /// ([collapseTransfers]); no-ops are within one account and collapse in
+  /// its ledger too. No [pairing] yet: every row on its own.
+  List<_Entry> _buildEntries({required List<Transaction> filtered, required bool collapseTransfers, required TxPairing? pairing}) {
+    if (pairing == null || filtered.length < 2) {
       return [for (final t in filtered) _TxEntry(t)];
     }
 
     final txById = <int, Transaction>{for (final t in filtered) t.id: t};
-
-    // Deterministic pairing (cross-account transfers first, then same-account
-    // no-ops) lives in a pure, unit-tested helper. Transfers require two
-    // accounts' data, so they are only applied in the merged All-Accounts
-    // view; no-ops are same-account and apply in single-account view too.
-    final pairing = pairTransactions(filtered, dayKey);
     final transferOfTx = <int, _TransferEntry>{};
-    if (detectTransfers) {
+    if (collapseTransfers) {
       for (final p in pairing.transfers) {
-        final entry = _TransferEntry(inflow: txById[p.inflowId]!, outflow: txById[p.outflowId]!);
+        final inflow = txById[p.inflowId], outflow = txById[p.outflowId];
+        if (inflow == null || outflow == null) continue;
+        final entry = _TransferEntry(inflow: inflow, outflow: outflow);
         transferOfTx[p.inflowId] = entry;
         transferOfTx[p.outflowId] = entry;
       }
     }
     final noOpOfTx = <int, _NoOpEntry>{};
-    if (detectNoOps) {
-      for (final p in pairing.noOps) {
-        final entry = _NoOpEntry(inflow: txById[p.inflowId]!, outflow: txById[p.outflowId]!);
-        noOpOfTx[p.inflowId] = entry;
-        noOpOfTx[p.outflowId] = entry;
-      }
+    for (final p in pairing.noOps) {
+      final inflow = txById[p.inflowId], outflow = txById[p.outflowId];
+      if (inflow == null || outflow == null) continue;
+      final entry = _NoOpEntry(inflow: inflow, outflow: outflow);
+      noOpOfTx[p.inflowId] = entry;
+      noOpOfTx[p.outflowId] = entry;
     }
 
     final result = <_Entry>[];

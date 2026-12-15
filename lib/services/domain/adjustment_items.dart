@@ -70,7 +70,9 @@ typedef AdjLabel = String Function(String eventName);
 ///
 /// Matching is deterministic exact membership on (dayKey, cents, sign) — no
 /// phrase/regex inference. [entriesByEvent] / [reimbursementsByEvent] are
-/// pre-grouped so the function does no IO.
+/// pre-grouped so the function does no IO. [transactions] are the candidates:
+/// `resolveLedger` gives it the whole ledger's rows that no transfer, no-op
+/// or cancellation already explains.
 AdjustmentResolution resolveAdjustments({
   required List<ExtraordinaryEvent> events,
   required Map<int, List<ExtraordinaryEventEntry>> entriesByEvent,

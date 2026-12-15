@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show NumberFormat;
@@ -124,8 +125,15 @@ class _ClassificationWizardScreenState extends ConsumerState<ClassificationWizar
     final step = _history.removeLast();
     setState(() => _busy = true);
     try {
+      final rules = ref.read(ruleServiceProvider);
       final ruleId = step.ruleId;
-      if (ruleId != null) await ref.read(ruleServiceProvider).delete(ruleId);
+      if (ruleId != null) await rules.delete(ruleId);
+      final categoryBefore = step.ruleCategoryBefore;
+      if (categoryBefore != null) {
+        await rules.update(categoryBefore.ruleId, AutoCategorizationRulesCompanion(categoryId: Value(categoryBefore.categoryId)));
+      }
+      final orderBefore = step.ruleOrderBefore;
+      if (orderBefore != null) await rules.reorder(orderBefore);
       await ref.read(transactionClassifierServiceProvider).setCategory(step.changedIds, null);
       if (mounted) showInfoSnack(context, s.wizardUndone);
     } finally {

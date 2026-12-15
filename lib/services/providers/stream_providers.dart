@@ -139,6 +139,16 @@ final categorizationRulesProvider = StreamProvider<List<AutoCategorizationRule>>
   return ref.watch(ruleServiceProvider).watchAll();
 });
 
+/// For each active rule, the transactions it would classify now (see
+/// [TransactionClassifierService.coverageOf]); a rule missing from the map
+/// classifies none. Kept only while the rules list shows it.
+final ruleCoverageProvider = StreamProvider.autoDispose<Map<int, int>>((ref) {
+  final rules = ref.watch(categorizationRulesProvider).value;
+  if (rules == null) return const Stream.empty();
+  final active = RuleSet.active(rules);
+  return ref.watch(transactionClassifierServiceProvider).watchLedger().map((l) => TransactionClassifierService.coverageOf(l, active));
+});
+
 /// Every category the user has actually used, most recently used first:
 /// categories targeted by a rule (newest rule first), then categories set
 /// directly on transactions. Unbounded by design — "used at least once" is
@@ -186,6 +196,27 @@ final uncategorizedGroupsProvider = StreamProvider.autoDispose.family<List<Merch
 /// every explained row. Rows in this map never take part in categorization.
 final ledgerRolesProvider = StreamProvider<Map<int, LedgerRole>>((ref) {
   return ref.watch(transactionClassifierServiceProvider).watchLedger().map((l) => l.roles);
+});
+
+/// The whole ledger resolved once and labelled in the UI language: the rows
+/// the ledger explains, what an event calls each row it accounts for, and
+/// the synthetic saving rows ([resolveLedger]). Every ledger reads it, one
+/// account's too: whether a row is an adjustment depends on the other
+/// accounts' rows (a transfer's other leg), so it is never resolved on one
+/// account's rows.
+final ledgerResolutionProvider = FutureProvider<LedgerResolution>((ref) async {
+  // Watched before the await: a dependency first read after it would be read
+  // on a ref the await may have outlived.
+  final s = ref.watch(appStringsProvider);
+  final (transactions, adjustments) = await (ref.watch(allTransactionsProvider.future), ref.watch(adjustmentInputsProvider.future)).wait;
+  return resolveLedger(
+    transactions: transactions,
+    adjustments: adjustments,
+    adjustedLabel: s.adjustedForLabel,
+    reimbLabel: s.reimbForLabel,
+    savingForLabel: s.savingForLabel,
+    financedLabel: s.financedForLabel,
+  );
 });
 
 /// Set when rules changed since the last classifier run — the management
