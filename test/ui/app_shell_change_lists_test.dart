@@ -44,7 +44,7 @@ DriveFileInfo _uploaded({required String? edit, required String md5, required Ed
   md5Checksum: md5,
   appProperties: {
     for (final MapEntry(:key, :value) in {
-      ...backupStampProperties(lastManualEdit: edit, schemaVersion: 50, contentMd5: md5),
+      ...backupStampProperties(lastManualEdit: edit, schemaVersion: 51, contentMd5: md5),
       ...editLogProperties(log),
     }.entries)
       key: ?value,

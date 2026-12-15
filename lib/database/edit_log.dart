@@ -30,6 +30,8 @@ typedef EditChange = (EditArea, EditKind);
 const editAreaOfTable = <String, EditArea?>{
   'accounts': EditArea.accounts,
   'transactions': EditArea.transactions,
+  // Which expense a refund paid back: how the transactions count.
+  'expense_offsets': EditArea.transactions,
   'intermediaries': EditArea.intermediaries,
   'assets': EditArea.assets,
   'asset_snapshots': EditArea.assets,

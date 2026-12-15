@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/query_helpers.dart';
 import 'package:finance_copilot/database/tables.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
 import 'package:finance_copilot/utils/logger.dart';
 
 final _log = getLogger('AccountService');
@@ -90,14 +91,16 @@ class AccountService {
     return (_db.update(_db.accounts)..where((a) => a.id.equals(id))).write(companion).then((rows) => rows > 0);
   }
 
-  /// Deletes the account with its transactions and import config in one
-  /// transaction: a failure part-way deletes nothing.
+  /// Deletes the account with its transactions (and the refunds linked to
+  /// them) and import config in one transaction: a failure part-way deletes
+  /// nothing.
   Future<int> delete(int id) => deleteMany([id]);
 
   Future<int> deleteMany(List<int> ids) async {
     if (ids.isEmpty) return 0;
-    _log.warning('deleteMany: ${ids.length} accounts $ids (cascade: transactions, import configs)');
+    _log.warning('deleteMany: ${ids.length} accounts $ids (cascade: refund links, transactions, import configs)');
     return _db.transaction(() async {
+      await ExpenseOffsetService(_db).deleteForAccounts(ids);
       await (_db.delete(_db.transactions)..where((t) => t.accountId.isIn(ids))).go();
       await (_db.delete(_db.importConfigs)..where((c) => c.accountId.isIn(ids))).go();
       return (_db.delete(_db.accounts)..where((a) => a.id.isIn(ids))).go();

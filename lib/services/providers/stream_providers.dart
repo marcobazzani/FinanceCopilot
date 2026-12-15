@@ -198,6 +198,20 @@ final ledgerRolesProvider = StreamProvider<Map<int, LedgerRole>>((ref) {
   return ref.watch(transactionClassifierServiceProvider).watchLedger().map((l) => l.roles);
 });
 
+/// Every refund linked to an expense, and the income records links pay
+/// expenses back with: what resolving them takes.
+final expenseOffsetInputsProvider = StreamProvider<OffsetInputs>((ref) {
+  return ref.watch(expenseOffsetServiceProvider).watchInputs();
+});
+
+/// The whole ledger as the classifier reads it: the rows it explains and the
+/// refunds linked to expenses that apply (each expense net of what came back
+/// for it), from one read — what spending and the yearly figures count,
+/// never one from a read and the other from the next.
+final ledgerSnapshotProvider = StreamProvider<LedgerSnapshot>((ref) {
+  return ref.watch(transactionClassifierServiceProvider).watchLedger();
+});
+
 /// The whole ledger resolved once and labelled in the UI language: the rows
 /// the ledger explains, what an event calls each row it accounts for, and
 /// the synthetic saving rows ([resolveLedger]). Every ledger reads it, one
@@ -208,10 +222,15 @@ final ledgerResolutionProvider = FutureProvider<LedgerResolution>((ref) async {
   // Watched before the await: a dependency first read after it would be read
   // on a ref the await may have outlived.
   final s = ref.watch(appStringsProvider);
-  final (transactions, adjustments) = await (ref.watch(allTransactionsProvider.future), ref.watch(adjustmentInputsProvider.future)).wait;
+  final (transactions, adjustments, offsets) = await (
+    ref.watch(allTransactionsProvider.future),
+    ref.watch(adjustmentInputsProvider.future),
+    ref.watch(expenseOffsetInputsProvider.future),
+  ).wait;
   return resolveLedger(
     transactions: transactions,
     adjustments: adjustments,
+    offsets: offsets,
     adjustedLabel: s.adjustedForLabel,
     reimbLabel: s.reimbForLabel,
     savingForLabel: s.savingForLabel,

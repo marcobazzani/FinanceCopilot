@@ -227,9 +227,10 @@ void main() {
       // is_archived/sort_order, transactions.merchant_key/counterparty/
       // entry_kind, rule match_type/account_id/direction/amount bounds) and
       // seeded the default category list.
+      // v51 added expense_offsets (the parts of expenses refunds paid back).
       final rows = await db.customSelect('PRAGMA user_version').get();
       final version = rows.first.read<int>('user_version');
-      expect(version, 50);
+      expect(version, 51);
     });
 
     test('dashboard_charts table is gone', () async {

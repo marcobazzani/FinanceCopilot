@@ -66,6 +66,7 @@ class SchemaVersionMismatchException implements Exception {
     PortfolioModelItems,
     Pillars,
     PillarAssets,
+    ExpenseOffsets,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -142,7 +143,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 50;
+  int get schemaVersion => 51;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -876,9 +877,19 @@ class AppDatabase extends _$AppDatabase {
         await seedDefaultCategories();
         _log.info('Migration 50: transaction categorization columns + default categories');
       }
+      if (from < 51) {
+        // The parts of expenses paid back by an inflow or by a payslip's
+        // refund: a new table, nothing to fill. A handful of rows, read
+        // whole: no index.
+        if (!await _tableExists('expense_offsets')) {
+          await m.createTable(expenseOffsets);
+        }
+        _log.info('Migration 51: expense_offsets');
+      }
     },
     beforeOpen: (details) async {
       await _purgeOrphanedTransactions();
+      await _purgeOrphanedExpenseOffsets();
       await _seedNewDefaultCategories();
     },
   );
@@ -910,6 +921,21 @@ class AppDatabase extends _$AppDatabase {
         _log.warning('VACUUM after orphan purge failed (harmless): $e');
       }
     }
+  }
+
+  /// Purge the expense offsets one of whose sides no longer exists: the
+  /// services delete a link with its transaction or income record, this
+  /// catches any path that did not (the links are no foreign keys the
+  /// database enforces).
+  Future<void> _purgeOrphanedExpenseOffsets() async {
+    final deleted = await customUpdate(
+      'DELETE FROM expense_offsets WHERE expense_id NOT IN (SELECT id FROM transactions) '
+      'OR (refund_transaction_id IS NOT NULL AND refund_transaction_id NOT IN (SELECT id FROM transactions)) '
+      'OR (income_id IS NOT NULL AND income_id NOT IN (SELECT id FROM incomes))',
+      updates: {expenseOffsets},
+      updateKind: UpdateKind.delete,
+    );
+    if (deleted > 0) _log.warning('Purged $deleted expense offset(s) whose transaction or income record is gone');
   }
 
   /// Migration 47: mark transactions cancelled when they were imported under a

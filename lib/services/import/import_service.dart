@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 
 import 'package:finance_copilot/database/database.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
 import 'package:finance_copilot/services/domain/running_balance.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/classification/description_normalizer.dart';
@@ -829,6 +830,17 @@ class ImportService {
               .get();
       companions = _carryOverAnnotations(companions, annotated);
 
+      // The refunds linked to the rows about to be replaced are set aside,
+      // and linked again to the rows that replace them once inserted.
+      Expression<bool> replacedRow($TransactionsTable t) =>
+          t.accountId.equals(accountId) &
+          (replaceOnlyImportedRows
+              ? t.rawMetadata.isNotNull()
+              : t.operationDate.isBiggerOrEqualValue(DateTime.fromMillisecondsSinceEpoch(cutoffEpoch * 1000)));
+      final offsets = ExpenseOffsetService(_db);
+      final replaced = await (_db.select(_db.transactions)..where(replacedRow)).get();
+      final detached = await offsets.detach(replaced);
+
       if (replaceOnlyImportedRows) {
         deleted = await _db.customUpdate(
           'DELETE FROM transactions WHERE account_id = ? AND raw_metadata IS NOT NULL',
@@ -851,6 +863,9 @@ class ImportService {
       _log.info('importTransactions: batch-inserting ${companions.length} rows');
       await _db.batch((batch) => batch.insertAll(_db.transactions, companions));
       imported += companions.length;
+      if (detached.isNotEmpty) {
+        await offsets.reattach(detached, replaced: replaced, fresh: await (_db.select(_db.transactions)..where(replacedRow)).get());
+      }
     });
 
     _log.info('importTransactions: done - imported=$imported, deleted=$deleted, errors=$errorCount');

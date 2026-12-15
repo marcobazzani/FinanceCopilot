@@ -1,6 +1,7 @@
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart';
 import 'package:finance_copilot/utils/visualization_clock.dart';
 
 /// Resolves the `currency → base` rate for a day key (unix seconds at local
@@ -73,6 +74,19 @@ class SpendingPeriod {
   /// ledger cannot say where cash was spent).
   final Map<String, MerchantSpending> merchants;
 
+  /// What came back, in another period, for expenses of this one: the
+  /// expenses count net of it here ([byCategory]), but the money left in
+  /// this period. The expenses it is part of, and the refunds of other
+  /// periods' expenses that came in this one: those count as no refund of
+  /// this period ([refunds]), their expense is net where it was spent.
+  final double refundedInOtherPeriods;
+  final List<int> refundedInOtherPeriodsIds;
+  final double refundsForOtherPeriods;
+
+  /// The refund inflows of [refundsForOtherPeriods] (a payslip's refund is no
+  /// transaction: it is not among them).
+  final List<int> refundsForOtherPeriodsIds;
+
   const SpendingPeriod({
     this.byCategory = const {},
     this.idsByCategory = const {},
@@ -81,6 +95,10 @@ class SpendingPeriod {
     this.transfersExcluded = 0,
     this.savingPlans = const [],
     this.merchants = const {},
+    this.refundedInOtherPeriods = 0,
+    this.refundedInOtherPeriodsIds = const [],
+    this.refundsForOtherPeriods = 0,
+    this.refundsForOtherPeriodsIds = const [],
   });
 
   /// A period without any row.
@@ -120,6 +138,20 @@ typedef SpendingEntry = ({
   ({int eventId, String name})? plan,
   int? accountId,
   String currency,
+});
+
+/// A refund linked to an expense, in base currency on each side's own day:
+/// what tells a period whose expense came back in another period, or whose
+/// refund paid another period's expense back. A side past the as-of day has
+/// no day (it is in no period yet); a side without a rate that day has no
+/// amount (left out, as its row is, and counted).
+typedef RefundTimingEntry = ({
+  DateTime? expenseDay,
+  DateTime? refundDay,
+  double? atExpense,
+  double? atRefund,
+  int expenseId,
+  int? refundTransactionId,
 });
 
 /// Spending per category, per year and per month, in base currency (positive
@@ -165,8 +197,12 @@ class SpendingByCategoryData {
   final List<SpendingEntry> entries;
 
   /// The refunds received (inflows in a reimbursement or expense category),
-  /// by day, in base currency (positive).
+  /// by day, in base currency (positive): what is left of each once the
+  /// expenses it was linked to are taken out.
   final List<({DateTime day, double amount, int id})> refundEntries;
+
+  /// The refunds linked to expenses (see [RefundTimingEntry]).
+  final List<RefundTimingEntry> refundTiming;
 
   const SpendingByCategoryData({
     required this.years,
@@ -177,7 +213,46 @@ class SpendingByCategoryData {
     this.monthly = const {},
     this.entries = const [],
     this.refundEntries = const [],
+    this.refundTiming = const [],
   });
+
+  /// [SpendingPeriod.refundedInOtherPeriods] and
+  /// [SpendingPeriod.refundsForOtherPeriods] of the period [contains] tells,
+  /// a day at a time; [shareOf] weighs a day's figures (1 by default).
+  SpendingPeriod _withRefundTiming(SpendingPeriod p, bool Function(DateTime day) contains, {double Function(DateTime day)? shareOf}) {
+    var refundedElsewhere = 0.0, forElsewhere = 0.0;
+    final refundedIds = <int>{}, forIds = <int>{};
+    for (final e in refundTiming) {
+      final (expenseDay, refundDay) = (e.expenseDay, e.refundDay);
+      final expenseIn = expenseDay != null && contains(expenseDay);
+      final refundIn = refundDay != null && contains(refundDay);
+      if (expenseIn && !refundIn) {
+        if (e.atExpense case final v?) {
+          refundedElsewhere += v * (shareOf?.call(expenseDay) ?? 1);
+          refundedIds.add(e.expenseId);
+        }
+      } else if (refundIn && !expenseIn) {
+        if (e.atRefund case final v?) {
+          forElsewhere += v * (shareOf?.call(refundDay) ?? 1);
+          if (e.refundTransactionId case final id?) forIds.add(id);
+        }
+      }
+    }
+    if (refundedElsewhere == 0 && forElsewhere == 0) return p;
+    return SpendingPeriod(
+      byCategory: p.byCategory,
+      idsByCategory: p.idsByCategory,
+      refunds: p.refunds,
+      refundIds: p.refundIds,
+      transfersExcluded: p.transfersExcluded,
+      savingPlans: p.savingPlans,
+      merchants: p.merchants,
+      refundedInOtherPeriods: refundedElsewhere,
+      refundedInOtherPeriodsIds: refundedIds.toList(),
+      refundsForOtherPeriods: forElsewhere,
+      refundsForOtherPeriodsIds: forIds.toList(),
+    );
+  }
 
   /// The refunds received from [from] to [to], both included.
   double refundsBetween(DateTime from, DateTime to) =>
@@ -210,7 +285,8 @@ class SpendingByCategoryData {
 
   /// What the days [from] to [to] spent, per category, merchant and saving
   /// plan: the same sums as a month's, over any run of days.
-  SpendingPeriod sumOfDays(DateTime from, DateTime to) => _sumOf(entriesBetween(from, to));
+  SpendingPeriod sumOfDays(DateTime from, DateTime to) =>
+      _withRefundTiming(_sumOf(entriesBetween(from, to)), (d) => !d.isBefore(from) && !d.isAfter(to));
 
   /// The entries of every run of days in [ranges] (each end included), in
   /// the order given.
@@ -222,7 +298,10 @@ class SpendingByCategoryData {
 
   /// What the runs of days in [ranges] spent together, summed as
   /// [sumOfDays] sums one run: the days a period is compared against.
-  SpendingPeriod sumOfRanges(Iterable<({DateTime start, DateTime end})> ranges) => _sumOf(entriesIn(ranges));
+  SpendingPeriod sumOfRanges(Iterable<({DateTime start, DateTime end})> ranges) {
+    final all = ranges.toList();
+    return _withRefundTiming(_sumOf(entriesIn(all)), (d) => all.any((r) => !d.isBefore(r.start) && !d.isAfter(r.end)));
+  }
 
   static SpendingPeriod _sumOf(Iterable<SpendingEntry> entries) {
     final sums = _PeriodSums();
@@ -258,7 +337,10 @@ class SpendingByCategoryData {
   }
 
   /// What [year] spent — or its [month] (1–12), when given.
-  SpendingPeriod period(int year, [int? month]) => (month == null ? yearly[year] : monthly[(year, month)]) ?? SpendingPeriod.none;
+  SpendingPeriod period(int year, [int? month]) => _withRefundTiming(
+    (month == null ? yearly[year] : monthly[(year, month)]) ?? SpendingPeriod.none,
+    (d) => d.year == year && (month == null || d.month == month),
+  );
 
   /// What the [months] ((year, month) pairs) spent, summed into one period.
   /// A month in [shares] counts for that share of it (5/30 of it when set
@@ -287,14 +369,19 @@ class SpendingByCategoryData {
         merchants.putIfAbsent(merchant.key, () => _MerchantSums(merchant.key, merchant.name)).merge(merchant, share);
       }
     }
-    return SpendingPeriod(
-      byCategory: byCategory,
-      idsByCategory: ids,
-      refunds: refunds,
-      refundIds: refundIds,
-      transfersExcluded: transfers,
-      savingPlans: plans.values.toList()..sort((a, b) => b.amount.compareTo(a.amount)),
-      merchants: {for (final e in merchants.entries) e.key: e.value.build()},
+    final picked = months.toSet();
+    return _withRefundTiming(
+      SpendingPeriod(
+        byCategory: byCategory,
+        idsByCategory: ids,
+        refunds: refunds,
+        refundIds: refundIds,
+        transfersExcluded: transfers,
+        savingPlans: plans.values.toList()..sort((a, b) => b.amount.compareTo(a.amount)),
+        merchants: {for (final e in merchants.entries) e.key: e.value.build()},
+      ),
+      (d) => picked.contains((d.year, d.month)),
+      shareOf: (d) => shares[(d.year, d.month)] ?? 1,
     );
   }
 
@@ -413,6 +500,7 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
   DateTime? through,
   Set<int> excludedIds = const {},
   List<SavingScheduleItem> savingItems = const [],
+  OffsetResolution offsets = OffsetResolution.empty,
 }) async {
   final years = <int, _PeriodSums>{};
   final months = <(int, int), _PeriodSums>{};
@@ -424,6 +512,8 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
     months.putIfAbsent((d.year, d.month), _PeriodSums.new),
   ];
   var fxExcluded = 0;
+  // The rows left out for want of a rate, each counted once.
+  final noRate = <int>{};
   // Every row of the as-of day counts, whatever its clock time: the bound is
   // the next midnight, as for the ledger's own as-of reads.
   final endExclusive = throughEndExclusive(through);
@@ -439,21 +529,25 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
     if (afterCutoff(t.valueDate)) continue;
     final cat = t.categoryId == null ? null : categories[t.categoryId];
     if (t.amount > 0 && !isRefundCategoryType(cat?.type)) continue;
+    // An expense counts net of what came back for it, a refund for what is
+    // left of it once the expenses it paid back are taken out.
+    final amount = t.amount > 0 ? offsets.residualOf(t) : offsets.netOf(t);
+    if ((amount * 100).round() == 0) continue;
     // A row pointing at a deleted category is treated as uncategorized.
     final catId = cat?.id;
     final r = await rateOn(t.currency, t.valueDate);
     if (r == null) {
-      fxExcluded++;
+      if (noRate.add(t.id)) fxExcluded++;
       continue;
     }
     for (final p in periodsOf(t.valueDate)) {
-      if (t.amount > 0) {
-        p.refunds += t.amount * r;
+      if (amount > 0) {
+        p.refunds += amount * r;
         p.refundIds.add(t.id);
       } else if (!isSpendingCategoryType(cat?.type)) {
-        p.transfers += t.amount.abs() * r;
+        p.transfers += amount.abs() * r;
       } else {
-        final value = t.amount.abs() * r;
+        final value = amount.abs() * r;
         p.byCategory[catId] = (p.byCategory[catId] ?? 0) + value;
         (p.ids[catId] ??= []).add(t.id);
         final key = t.merchantKey;
@@ -462,15 +556,15 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
         }
       }
     }
-    if (t.amount > 0) {
-      refundEntries.add((day: DateTime(t.valueDate.year, t.valueDate.month, t.valueDate.day), amount: t.amount * r, id: t.id));
+    if (amount > 0) {
+      refundEntries.add((day: DateTime(t.valueDate.year, t.valueDate.month, t.valueDate.day), amount: amount * r, id: t.id));
     }
-    if (t.amount < 0 && isSpendingCategoryType(cat?.type)) {
+    if (amount < 0 && isSpendingCategoryType(cat?.type)) {
       final key = t.merchantKey;
       final merchant = key != null && key.isNotEmpty && t.entryKind != BankEntryKind.atmWithdrawal;
       entries.add((
         day: DateTime(t.valueDate.year, t.valueDate.month, t.valueDate.day),
-        amount: t.amount.abs() * r,
+        amount: amount.abs() * r,
         id: t.id,
         categoryId: catId,
         merchantKey: merchant ? key : null,
@@ -507,6 +601,35 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
       currency: item.currency,
     ));
   }
+  // Each refund linked to an expense, in base currency on each side's day.
+  // A side without a rate is left out as its row is: counted once, with the
+  // rows (a payslip's refund once per record).
+  final refundTiming = <RefundTimingEntry>[];
+  final noRateIncomes = <int>{};
+  DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
+  for (final a in offsets.applied) {
+    final e = a.expense;
+    final expenseCounts = !afterCutoff(e.valueDate), refundCounts = !afterCutoff(a.refundDay);
+    if (!expenseCounts && !refundCounts) continue;
+    final atExpense = expenseCounts ? await rateOn(e.currency, e.valueDate) : null;
+    final atRefund = refundCounts ? await rateOn(e.currency, a.refundDay) : null;
+    if (expenseCounts && atExpense == null && noRate.add(e.id)) fxExcluded++;
+    if (refundCounts && atRefund == null) {
+      final first = switch (a.link.refundTransactionId) {
+        final id? => noRate.add(id),
+        null => noRateIncomes.add(a.link.incomeId!),
+      };
+      if (first) fxExcluded++;
+    }
+    refundTiming.add((
+      expenseDay: expenseCounts ? dayOf(e.valueDate) : null,
+      refundDay: refundCounts ? dayOf(a.refundDay) : null,
+      atExpense: atExpense == null ? null : a.link.amount * atExpense,
+      atRefund: atRefund == null ? null : a.link.amount * atRefund,
+      expenseId: e.id,
+      refundTransactionId: a.link.refundTransactionId,
+    ));
+  }
   entries.sort((a, b) => a.day.compareTo(b.day));
   return SpendingByCategoryData(
     years: [
@@ -520,5 +643,6 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
     baseCurrency: baseCurrency,
     entries: entries,
     refundEntries: refundEntries..sort((a, b) => a.day.compareTo(b.day)),
+    refundTiming: refundTiming,
   );
 }

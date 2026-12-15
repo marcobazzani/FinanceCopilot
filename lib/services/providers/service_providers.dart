@@ -73,6 +73,9 @@ final extraordinaryEventServiceProvider = _dbService(ExtraordinaryEventService.n
 
 final incomeServiceProvider = _dbService(IncomeService.new);
 
+/// The refunds linked to expenses.
+final expenseOffsetServiceProvider = _dbService(ExpenseOffsetService.new);
+
 // ── Pillar providers ──
 
 final pillarServiceProvider = _dbService(PillarService.new);

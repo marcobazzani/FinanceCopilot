@@ -44,7 +44,7 @@ DriveFileInfo _stamped({required String? edit, required String md5}) => DriveFil
   deviceName: 'Laptop',
   md5Checksum: md5,
   appProperties: {
-    for (final MapEntry(:key, :value) in backupStampProperties(lastManualEdit: edit, schemaVersion: 50, contentMd5: md5).entries) key: ?value,
+    for (final MapEntry(:key, :value) in backupStampProperties(lastManualEdit: edit, schemaVersion: 51, contentMd5: md5).entries) key: ?value,
   },
 );
 

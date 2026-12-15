@@ -2,6 +2,7 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/entry_pairing.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart';
 
 /// Structural role the ledger already assigns to a row. Rows with a role are
 /// explained by the ledger itself (a pair, an adjustment, a cancelled line)
@@ -24,6 +25,19 @@ enum LedgerRole {
 
   /// `status == cancelled`.
   cancelled,
+
+  /// An expense that came back in full (see [OffsetResolution]): it is no
+  /// spending at all.
+  refunded,
+
+  /// An inflow all of which paid expenses back: none of it is income or a
+  /// refund of its own.
+  refund;
+
+  /// The row keeps the category it has: a link the user can undo explains
+  /// it, and undoing it gives the row back as it was. The other roles leave
+  /// a row no category at all.
+  bool get keepsCategory => this == refunded || this == refund;
 }
 
 /// Bank-declared entry kinds that are money moving between the user's own
@@ -51,19 +65,34 @@ class LedgerResolution {
   /// no transaction accounts for.
   final List<SavingScheduleItem> savingItems;
 
-  const LedgerResolution({required this.roles, required this.pairing, required this.adjustmentLabels, required this.savingItems});
+  /// The refunds linked to expenses that apply: each expense net of what
+  /// came back for it.
+  final OffsetResolution offsets;
+
+  const LedgerResolution({
+    required this.roles,
+    required this.pairing,
+    required this.adjustmentLabels,
+    required this.savingItems,
+    this.offsets = OffsetResolution.empty,
+  });
 }
 
 /// Resolve how the ledger explains each of [transactions]: the whole ledger,
 /// never one account's rows, since the other leg of a transfer is in another
 /// account. Pairs come first: a cancelled row, a transfer (a pair across
-/// accounts, a card top-up, an FX exchange) and a no-op are never an
-/// adjustment. An event's anchor, entries and reimbursements only match the
-/// rows nothing else explains ([resolveAdjustments]: same day, cents and
-/// sign, the oldest first). Labels default to the event's name. Pure: no IO.
+/// accounts, a card top-up, an FX exchange) and a no-op are neither a refund
+/// nor an adjustment. Then the refunds the user linked to expenses
+/// ([offsets], see [resolveOffsets]): an expense that came back in full is
+/// [LedgerRole.refunded], an inflow all of which paid expenses back is
+/// [LedgerRole.refund]. An event's anchor, entries and reimbursements only
+/// match the rows nothing else explains, linked ones included
+/// ([resolveAdjustments]: same day, cents and sign, the oldest first). Labels
+/// default to the event's name. Pure: no IO.
 LedgerResolution resolveLedger({
   required List<Transaction> transactions,
   required AdjustmentInputs adjustments,
+  OffsetInputs offsets = OffsetInputs.empty,
   AdjLabel? adjustedLabel,
   AdjLabel? reimbLabel,
   AdjLabel? savingForLabel,
@@ -89,32 +118,70 @@ LedgerResolution resolveLedger({
     roles.putIfAbsent(p.outflowId, () => LedgerRole.noOp);
   }
 
-  if (adjustments.events.isEmpty) return LedgerResolution(roles: roles, pairing: pairing, adjustmentLabels: const {}, savingItems: const []);
-  String same(String n) => n;
-  final resolved = resolveAdjustments(
-    events: adjustments.events,
-    entriesByEvent: adjustments.entriesByEvent,
-    reimbursementsByEvent: adjustments.reimbursementsByEvent,
-    transactions: [
-      for (final t in transactions)
-        if (!roles.containsKey(t.id)) t,
-    ],
-    dayKey: ledgerDayKey,
-    adjustedLabel: adjustedLabel ?? same,
-    reimbLabel: reimbLabel ?? same,
-    savingForLabel: savingForLabel ?? same,
-    financedLabel: financedLabel ?? same,
-  );
-  for (final id in resolved.annotatedTxIds.keys) {
-    roles[id] = LedgerRole.adjustment;
+  final offsetResolution = offsets.links.isEmpty
+      ? OffsetResolution.empty
+      : resolveOffsets(byId: {for (final t in transactions) t.id: t}, explained: roles.keys.toSet(), inputs: offsets);
+  final linked = offsetResolution.linkedTransactionIds;
+
+  var adjustmentLabels = const <int, String>{};
+  var savingItems = const <SavingScheduleItem>[];
+  if (adjustments.events.isNotEmpty) {
+    String same(String n) => n;
+    final resolved = resolveAdjustments(
+      events: adjustments.events,
+      entriesByEvent: adjustments.entriesByEvent,
+      reimbursementsByEvent: adjustments.reimbursementsByEvent,
+      transactions: [
+        for (final t in transactions)
+          if (!roles.containsKey(t.id) && !linked.contains(t.id)) t,
+      ],
+      dayKey: ledgerDayKey,
+      adjustedLabel: adjustedLabel ?? same,
+      reimbLabel: reimbLabel ?? same,
+      savingForLabel: savingForLabel ?? same,
+      financedLabel: financedLabel ?? same,
+    );
+    for (final id in resolved.annotatedTxIds.keys) {
+      roles[id] = LedgerRole.adjustment;
+    }
+    adjustmentLabels = resolved.annotatedTxIds;
+    savingItems = resolved.savingItems;
   }
-  return LedgerResolution(roles: roles, pairing: pairing, adjustmentLabels: resolved.annotatedTxIds, savingItems: resolved.savingItems);
+
+  for (final applied in offsetResolution.applied) {
+    if (offsetResolution.isFullyRefunded(applied.expense)) roles[applied.expense.id] = LedgerRole.refunded;
+  }
+  for (final t in transactions) {
+    if (offsetResolution.usedOfTransaction.containsKey(t.id) && offsetResolution.isFullyUsed(t)) roles[t.id] = LedgerRole.refund;
+  }
+  return LedgerResolution(
+    roles: roles,
+    pairing: pairing,
+    adjustmentLabels: adjustmentLabels,
+    savingItems: savingItems,
+    offsets: offsetResolution,
+  );
+}
+
+/// Whether [expense] can take part of a refund in [currency]: an outflow in
+/// it, not cancelled, not refunded in full yet, that nothing else in [ledger]
+/// explains (a transfer, a no-op, an adjustment).
+bool canTakeRefund(Transaction expense, {required String currency, required LedgerResolution ledger}) {
+  if (expense.amount >= 0 || expense.currency != currency || expense.status == TransactionStatus.cancelled) return false;
+  if (ledger.roles.containsKey(expense.id)) return false;
+  return (ledger.offsets.netOf(expense) * 100).round() < 0;
 }
 
 /// The [LedgerRole] of every row the ledger explains (see [resolveLedger]).
-Map<int, LedgerRole> resolveLedgerRoles({required List<Transaction> transactions, required AdjustmentInputs adjustments}) =>
-    resolveLedger(transactions: transactions, adjustments: adjustments).roles;
+Map<int, LedgerRole> resolveLedgerRoles({
+  required List<Transaction> transactions,
+  required AdjustmentInputs adjustments,
+  OffsetInputs offsets = OffsetInputs.empty,
+}) => resolveLedger(transactions: transactions, adjustments: adjustments, offsets: offsets).roles;
 
 /// The ledger's synthetic "Saving for X" rows (see [resolveLedger]).
-List<SavingScheduleItem> resolveSavingItems({required List<Transaction> transactions, required AdjustmentInputs adjustments}) =>
-    adjustments.events.isEmpty ? const [] : resolveLedger(transactions: transactions, adjustments: adjustments).savingItems;
+List<SavingScheduleItem> resolveSavingItems({
+  required List<Transaction> transactions,
+  required AdjustmentInputs adjustments,
+  OffsetInputs offsets = OffsetInputs.empty,
+}) => adjustments.events.isEmpty ? const [] : resolveLedger(transactions: transactions, adjustments: adjustments, offsets: offsets).savingItems;

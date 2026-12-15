@@ -62,7 +62,7 @@ void main() {
 
     final db = AppDatabase.forTesting(NativeDatabase(File(path)));
     final version = (await db.customSelect('PRAGMA user_version').get()).first.read<int>('user_version');
-    expect(version, 50);
+    expect(version, 51);
 
     expect(await columns(db, 'categories'), containsAll(['key', 'is_archived', 'sort_order']));
     expect(await columns(db, 'transactions'), containsAll(['merchant_key', 'counterparty', 'entry_kind']));

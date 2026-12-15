@@ -56,7 +56,7 @@ class _MemoryStore implements SyncBaseStore {
 
 /// A Drive file stamped as a backup whose data was last edited by hand at
 /// [edit], with content checksum [md5].
-DriveFileInfo _backup({required String? edit, required String md5, int schemaVersion = 50}) => DriveFileInfo(
+DriveFileInfo _backup({required String? edit, required String md5, int schemaVersion = 51}) => DriveFileInfo(
   fileId: 'f1',
   modifiedTime: DateTime.utc(2026, 10, 28),
   size: 1,

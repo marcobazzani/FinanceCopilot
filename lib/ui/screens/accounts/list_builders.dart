@@ -33,7 +33,7 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     // (no account), each in its spread event's currency. The text constraints
     // match them over what they show: their label and amount. Insert by date
     // (desc), preserving same-day order.
-    final savingItems = (resolution != null && _isReadOnly) ? resolution.savingItems : const <SavingScheduleItem>[];
+    final savingItems = (resolution != null && _isReadOnly && !_picking) ? resolution.savingItems : const <SavingScheduleItem>[];
     final savingEntries = <_AdjustmentEntry>[
       for (final item in savingItems)
         if (!_filter.hasTextFilter || _filter.textMatches('${s.savingForLabel(item.eventName)} ${item.amount}'))
@@ -182,9 +182,38 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     required Map<int, LedgerRole>? roles,
     required AppStrings s,
     String? adjustedLabel,
+    OffsetResolution offsets = OffsetResolution.empty,
   }) {
     final isCancelled = tx.status == TransactionStatus.cancelled;
     final scheme = Theme.of(context).colorScheme;
+    // The refunds linked to the row: an expense shows what it cost net of
+    // them (masked: position size), a refund the expense it paid back.
+    final refunded = offsets.refundedOf[tx.id];
+    final net = refunded != null && !offsets.isFullyRefunded(tx) ? offsets.netOf(tx) : null;
+    final paidBack = offsets.usedOfTransaction.containsKey(tx.id)
+        ? {
+            for (final a in offsets.applied)
+              if (a.link.refundTransactionId == tx.id) a.expense.id: a.expense,
+          }.values.toList()
+        : const <Transaction>[];
+    final refundLabel = paidBack.isEmpty
+        ? null
+        : paidBack.length == 1
+        ? s.refundForLabel(paidBack.single.description.isNotEmpty ? paidBack.single.description : s.noDescription)
+        : s.refundForManyLabel(paidBack.length);
+    // An expense a refund pays back is neither an adjustment nor spread: the
+    // link explains it, an event would never attach to it (see
+    // resolveLedger). With nothing left in its menu, it has none.
+    final hasMenu = !_picking && (isPositive || !offsets.linkedTransactionIds.contains(tx.id));
+    Widget badge(Widget child, {Key? key}) => Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(color: scheme.tertiaryContainer, borderRadius: BorderRadius.circular(4)),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(fontSize: 10, color: scheme.onTertiaryContainer),
+        child: child,
+      ),
+    );
     // A row takes a category unless the ledger explains it (a transfer, no-op,
     // adjustment or cancelled row): unknown (null) until the roles have loaded.
     final role = roles?[tx.id];
@@ -205,11 +234,12 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     final Widget? categoryLine;
     if (takesCategory == true) {
       // The category's badge, or the "uncategorized" one: tap to classify.
+      // While picking expenses for a refund a tap picks the row instead.
       leading = CategoryAvatar(
         key: ValueKey('txCategory:${tx.id}'),
         category: category,
-        tooltip: s.classifyTransaction,
-        onTap: () => showTransactionClassifySheet(context, tx: tx, title: s.classifyTransaction, accountId: tx.accountId),
+        tooltip: _picking ? null : s.classifyTransaction,
+        onTap: _picking ? null : () => showTransactionClassifySheet(context, tx: tx, title: s.classifyTransaction, accountId: tx.accountId),
       );
       categoryLine = category == null ? categoryText(s.uncategorized, muted: true) : categoryText(categoryLabel(category, s));
     } else if (takesCategory == null && category != null) {
@@ -223,7 +253,10 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
         tint: 0.1,
       );
       // Why it takes no category, unless a badge of the row already says so.
-      final saidByBadge = role == LedgerRole.cancelled || (role == LedgerRole.adjustment && adjustedLabel != null);
+      final saidByBadge =
+          role == LedgerRole.cancelled ||
+          (role == LedgerRole.adjustment && adjustedLabel != null) ||
+          (role == LedgerRole.refund && refundLabel != null);
       categoryLine = role == null || saidByBadge ? null : categoryText(s.ledgerRoleName(role), muted: true, italic: true);
     }
     final tile = ListTile(
@@ -260,20 +293,20 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
               ),
             ),
           ],
-          if (adjustedLabel != null) ...[
+          if (adjustedLabel != null) ...[const SizedBox(width: 6), badge(Text(adjustedLabel))],
+          if (net != null) ...[
             const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                adjustedLabel,
-                style: TextStyle(
-                  fontSize: 10,
-                  color: Theme.of(context).colorScheme.onTertiaryContainer,
-                ),
+            badge(
+              PrivacySentence(s.refundedNetLabel(privacySlot(0)), figures: [rowAmtFmt.format(net)]),
+              key: ValueKey('txRefundedNet:${tx.id}'),
+            ),
+          ],
+          if (refundLabel != null) ...[
+            const SizedBox(width: 6),
+            Flexible(
+              child: badge(
+                Text(refundLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+                key: ValueKey('txRefundFor:${tx.id}'),
               ),
             ),
           ],
@@ -293,7 +326,7 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
                 child: InkWell(
                   key: ValueKey('txAccount:${tx.id}'),
                   borderRadius: BorderRadius.circular(4),
-                  onTap: accountById[tx.accountId] == null
+                  onTap: accountById[tx.accountId] == null || _picking
                       ? null
                       : () => Navigator.push(
                           context,
@@ -333,55 +366,72 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
               decoration: isCancelled ? TextDecoration.lineThrough : null,
             ),
           ),
-          const SizedBox(width: 4),
-          PopupMenuButton<String>(
-            iconSize: 18,
-            padding: EdgeInsets.zero,
-            tooltip: isPositive ? s.flagAsIncomeTooltip : s.flagAsAdjustmentTooltip,
-            itemBuilder: (_) => [
-              if (isPositive)
-                PopupMenuItem(
-                  value: 'flag_income',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.label_important_outline, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(s.flagAsIncomeTooltip)),
-                    ],
+          if (hasMenu) ...[
+            const SizedBox(width: 4),
+            PopupMenuButton<String>(
+              iconSize: 18,
+              padding: EdgeInsets.zero,
+              tooltip: isPositive ? s.flagAsIncomeTooltip : s.flagAsAdjustmentTooltip,
+              itemBuilder: (_) => [
+                if (isPositive) ...[
+                  PopupMenuItem(
+                    value: 'flag_income',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.label_important_outline, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(s.flagAsIncomeTooltip)),
+                      ],
+                    ),
                   ),
-                )
-              else ...[
-                PopupMenuItem(
-                  value: 'flag_adjustment',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.compare_arrows, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(s.flagAsAdjustmentTooltip)),
-                    ],
+                  // An inflow the ledger explains otherwise (a transfer, a
+                  // no-op, an adjustment, a cancelled row) pays nothing back.
+                  if (role == null || role == LedgerRole.refund)
+                    PopupMenuItem(
+                      key: const Key('markAsRefund'),
+                      value: 'mark_refund',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.replay, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(s.markAsRefundMenu)),
+                        ],
+                      ),
+                    ),
+                ] else ...[
+                  PopupMenuItem(
+                    value: 'flag_adjustment',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.compare_arrows, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(s.flagAsAdjustmentTooltip)),
+                      ],
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'spread_spending',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.timeline, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(s.spreadSpendingMenu)),
-                    ],
+                  PopupMenuItem(
+                    value: 'spread_spending',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.timeline, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(s.spreadSpendingMenu)),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
-            onSelected: (v) {
-              if (v == 'flag_income') _flagAsIncome(tx);
-              if (v == 'flag_adjustment') _flagAsAdjustment(tx);
-              if (v == 'spread_spending') _createSpreadSpending(tx);
-            },
-          ),
+              onSelected: (v) {
+                if (v == 'flag_income') _flagAsIncome(tx);
+                if (v == 'mark_refund') openRefundPicker(context, ref, RefundSource.transaction(tx.id));
+                if (v == 'flag_adjustment') _flagAsAdjustment(tx);
+                if (v == 'spread_spending') _createSpreadSpending(tx);
+              },
+            ),
+          ],
         ],
       ),
-      onTap: _isReadOnly ? null : () => _openTransaction(tx),
+      onTap: _picking ? () => _selection.toggle(tx.id) : (_isReadOnly ? null : () => _openTransaction(tx)),
     );
     // Every transaction row is selectable: in the single account to delete or
     // classify it, in All accounts to classify it. Only the single account

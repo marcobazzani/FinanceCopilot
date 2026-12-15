@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'package:finance_copilot/database/database.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
 import 'package:finance_copilot/services/domain/running_balance.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/classification/transaction_classifier_service.dart';
@@ -168,6 +169,7 @@ class TransactionService {
     final existing = await (_db.select(_db.transactions)..where((t) => t.id.equals(id))).getSingleOrNull();
     if (existing == null) return 0;
     _log.warning('delete: transaction id=$id accountId=${existing.accountId}');
+    await ExpenseOffsetService(_db).deleteForTransactions([id]);
     final deleted = await (_db.delete(_db.transactions)..where((t) => t.id.equals(id))).go();
     if (deleted > 0) await recalcFromImportConfig(existing.accountId);
     return deleted;
@@ -180,6 +182,7 @@ class TransactionService {
       final affected = await (_db.select(_db.transactions)..where((t) => t.id.isIn(ids))).get();
       final accountIds = affected.map((t) => t.accountId).toSet();
       _log.warning('deleteMany: ${ids.length} transactions across ${accountIds.length} accounts');
+      await ExpenseOffsetService(_db).deleteForTransactions(ids);
       final deleted = await (_db.delete(_db.transactions)..where((t) => t.id.isIn(ids))).go();
       for (final accountId in accountIds) {
         await recalcFromImportConfig(accountId);
@@ -259,10 +262,13 @@ class TransactionService {
     _log.info('batchUpdateBalances: updated ${updates.length} balances');
   }
 
-  /// Delete all transactions for an account.
+  /// Delete all transactions for an account, with the refunds linked to them.
   Future<int> deleteByAccount(int accountId) {
     _log.warning('deleteByAccount: wiping all transactions for account $accountId');
-    return (_db.delete(_db.transactions)..where((t) => t.accountId.equals(accountId))).go();
+    return _db.transaction(() async {
+      await ExpenseOffsetService(_db).deleteForAccounts([accountId]);
+      return (_db.delete(_db.transactions)..where((t) => t.accountId.equals(accountId))).go();
+    });
   }
 
   /// Recalculate balanceAfter for all transactions in an account.

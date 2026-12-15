@@ -9,7 +9,11 @@ import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
 import 'package:finance_copilot/services/classification/rule_service.dart' show RuleInput;
+import 'package:finance_copilot/services/domain/expense_offsets.dart' show RefundSource;
 import 'package:finance_copilot/services/providers/providers.dart';
+import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart' show openRefundPicker;
+import 'package:finance_copilot/ui/screens/accounts/refund_links_section.dart';
+import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show currencySymbol;
 import 'package:finance_copilot/ui/widgets/category_ui.dart';
 import 'package:finance_copilot/ui/widgets/edit_form_fields.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
@@ -127,6 +131,15 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
       appBar: AppBar(
         title: Text(_isEditing ? s.editTransactionTitle : s.newTransactionTitle),
         actions: [
+          // An inflow pays expenses back, unless the ledger explains it
+          // otherwise (a transfer, a no-op, an adjustment, a cancelled row).
+          if (_isEditing && widget.transaction!.amount > 0 && (_ledgerRole == null || _ledgerRole == LedgerRole.refund))
+            IconButton(
+              key: const Key('txMarkAsRefund'),
+              icon: const Icon(Icons.replay),
+              tooltip: s.markAsRefundMenu,
+              onPressed: () => openRefundPicker(context, ref, RefundSource.transaction(widget.transaction!.id)),
+            ),
           if (_isEditing)
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -285,6 +298,9 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
               ),
             const SizedBox(height: 12),
 
+            // The refunds linked to it, either side.
+            if (_isEditing) RefundLinksSection.transaction(widget.transaction!.id),
+
             // Raw metadata (read-only if imported)
             if (_isEditing && widget.transaction!.rawMetadata != null) RawImportDataPanel(widget.transaction!.rawMetadata!),
 
@@ -336,6 +352,19 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
     try {
       if (_isEditing) {
         final tx = widget.transaction!;
+        // The refunds linked to it must still fit: unlinked first, never
+        // stretched or dropped by an edit.
+        final conflict = await ref
+            .read(expenseOffsetServiceProvider)
+            .conflictForTransaction(tx.id, amount: amount, currency: _currencyCtrl.text, status: _status);
+        if (conflict != null) {
+          if (mounted) {
+            final s = ref.read(appStringsProvider);
+            final money = fmt.currencyFormat(locale, currencySymbol(tx.currency));
+            showInfoSnack(context, s.offsetEditConflict(privacySlot(0)), maskedFigures: [money.format(conflict.linked)]);
+          }
+          return;
+        }
         // The user sees one date: the value date. The booking date keys the
         // import dedup: see editedDates.
         final dates = editedDates(edited: _selectedDate, valueDate: tx.valueDate, bookingDate: tx.operationDate);

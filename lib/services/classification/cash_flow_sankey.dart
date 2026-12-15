@@ -9,6 +9,10 @@ enum CashFlowNodeKind {
   /// Refunds received in the ledger (money back for something spent).
   refunds,
 
+  /// Refunds that came in the period for expenses of another period: those
+  /// expenses count net where they were spent.
+  refundsForOtherPeriods,
+
   /// Ledger spending the yearly figures and refunds do not explain: money
   /// that came in without an Income record.
   untrackedIncome,
@@ -34,6 +38,10 @@ enum CashFlowNodeKind {
 
   /// Savings went up in the year.
   saved,
+
+  /// Expenses of the period whose refund came in another period: they count
+  /// net in their categories, but the money left in this period.
+  refundedInOtherPeriods,
 
   /// An expense category (categorized ledger spending).
   expense,
@@ -99,6 +107,12 @@ class CashFlowSankey {
   /// Refunds received in the ledger in the year.
   final double refunds;
 
+  /// What the period's expenses got back in another period, and what came
+  /// back in this one for other periods' expenses (see
+  /// [SpendingPeriod.refundedInOtherPeriods]).
+  final double refundedInOtherPeriods;
+  final double refundsForOtherPeriods;
+
   const CashFlowSankey({
     required this.nodes,
     required this.links,
@@ -108,6 +122,8 @@ class CashFlowSankey {
     required this.uncategorized,
     this.savingPlans = 0,
     this.refunds = 0,
+    this.refundedInOtherPeriods = 0,
+    this.refundsForOtherPeriods = 0,
   });
 
   /// All spending the ledger holds for the year.
@@ -120,9 +136,12 @@ class CashFlowSankey {
 
   /// Ledger spending not covered by the yearly expenses plus refunds
   /// received (spending is gross; the yearly expenses are net of refunds,
-  /// which land in savings). Positive = untracked income, negative =
-  /// untracked expenses.
-  double get _gap => ledgerSpending - refunds - expenses;
+  /// which land in savings). The refunds linked to expenses of another
+  /// period move money between the two: here they are what this period's
+  /// expenses got back elsewhere (money that left here) and what came here
+  /// for other periods. Positive = untracked income, negative = untracked
+  /// expenses.
+  double get _gap => ledgerSpending + refundedInOtherPeriods - refunds - refundsForOtherPeriods - expenses;
 
   /// Yearly expenses the ledger does not contain.
   double get untrackedExpenses => _gap < 0 ? -_gap : 0;
@@ -133,7 +152,7 @@ class CashFlowSankey {
   double? get savingsRate => income > 0 ? savings / income : null;
 
   /// The value every column is measured against (the total node).
-  double get scaleTotal => income + refunds + untrackedIncome + (savings < 0 ? -savings : 0);
+  double get scaleTotal => income + refunds + refundsForOtherPeriods + untrackedIncome + (savings < 0 ? -savings : 0);
 }
 
 const _eps = 0.005;
@@ -193,6 +212,8 @@ CashFlowSankey buildCashFlowSankeyFor({
   ];
   final savingPlans = plans.fold(0.0, (a, p) => a + p.amount);
   final refunds = period.refunds + recordedRefunds;
+  final refundedElsewhere = period.refundedInOtherPeriods;
+  final forElsewhere = period.refundsForOtherPeriods;
   final expenses = income - savings;
 
   CashFlowSankey result(List<CashFlowNode> nodes, List<CashFlowLink> links) => CashFlowSankey(
@@ -204,12 +225,17 @@ CashFlowSankey buildCashFlowSankeyFor({
     uncategorized: uncategorized,
     savingPlans: savingPlans,
     refunds: refunds,
+    refundedInOtherPeriods: refundedElsewhere,
+    refundsForOtherPeriods: forElsewhere,
   );
 
-  if (income.abs() < _eps && savings.abs() < _eps && categorized + uncategorized + savingPlans < _eps) return result(const [], const []);
-  // Balance: income + refunds + untracked income (+ from savings) =
-  // ledger spending + saved + untracked expenses.
-  final untrackedIncome = categorized + uncategorized + savingPlans - refunds - expenses;
+  if (income.abs() < _eps && savings.abs() < _eps && categorized + uncategorized + savingPlans + refundedElsewhere < _eps) {
+    return result(const [], const []);
+  }
+  // Balance: income + refunds + refunds for other periods + untracked
+  // income (+ from savings) = ledger spending + refunded in other periods +
+  // saved + untracked expenses.
+  final untrackedIncome = categorized + uncategorized + savingPlans + refundedElsewhere - refunds - forElsewhere - expenses;
 
   final nodes = <CashFlowNode>[];
   final links = <CashFlowLink>[];
@@ -224,6 +250,10 @@ CashFlowSankey buildCashFlowSankeyFor({
     nodes.add(CashFlowNode(id: 'refunds', kind: CashFlowNodeKind.refunds, layer: 0, value: refunds));
     links.add(CashFlowLink('refunds', total, refunds));
   }
+  if (forElsewhere >= _eps) {
+    nodes.add(CashFlowNode(id: 'refundsForOtherPeriods', kind: CashFlowNodeKind.refundsForOtherPeriods, layer: 0, value: forElsewhere));
+    links.add(CashFlowLink('refundsForOtherPeriods', total, forElsewhere));
+  }
   if (untrackedIncome >= _eps) {
     nodes.add(CashFlowNode(id: 'untrackedIncome', kind: CashFlowNodeKind.untrackedIncome, layer: 0, value: untrackedIncome));
     links.add(CashFlowLink('untrackedIncome', total, untrackedIncome));
@@ -234,7 +264,12 @@ CashFlowSankey buildCashFlowSankeyFor({
   }
 
   // Layer 1: total.
-  final available = income + (refunds >= _eps ? refunds : 0) + (untrackedIncome > 0 ? untrackedIncome : 0) + (savings < 0 ? -savings : 0);
+  final available =
+      income +
+      (refunds >= _eps ? refunds : 0) +
+      (forElsewhere >= _eps ? forElsewhere : 0) +
+      (untrackedIncome > 0 ? untrackedIncome : 0) +
+      (savings < 0 ? -savings : 0);
   nodes.add(CashFlowNode(id: total, kind: CashFlowNodeKind.total, layer: 1, value: available));
 
   // Layers 2-3: where it went.
@@ -267,6 +302,10 @@ CashFlowSankey buildCashFlowSankeyFor({
   if (uncategorized >= _eps) {
     nodes.add(CashFlowNode(id: 'grp:uncategorized', kind: CashFlowNodeKind.uncategorized, layer: 2, value: uncategorized));
     links.add(CashFlowLink(total, 'grp:uncategorized', uncategorized));
+  }
+  if (refundedElsewhere >= _eps) {
+    nodes.add(CashFlowNode(id: 'refundedInOtherPeriods', kind: CashFlowNodeKind.refundedInOtherPeriods, layer: 2, value: refundedElsewhere));
+    links.add(CashFlowLink(total, 'refundedInOtherPeriods', refundedElsewhere));
   }
   if (-untrackedIncome >= _eps) {
     nodes.add(CashFlowNode(id: 'grp:untracked', kind: CashFlowNodeKind.untrackedExpenses, layer: 2, value: -untrackedIncome));

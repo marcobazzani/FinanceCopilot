@@ -9,7 +9,8 @@ import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
-import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerResolution, LedgerRole, ledgerDayKey;
+import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerResolution, LedgerRole, canTakeRefund, ledgerDayKey;
+import 'package:finance_copilot/services/domain/expense_offsets.dart';
 import 'package:finance_copilot/services/domain/entry_pairing.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/accounts_total.dart';
@@ -44,6 +45,7 @@ part 'list_builders.dart';
 part 'transaction_actions.dart';
 part 'balance_dialog.dart';
 part 'filter_bar.dart';
+part 'refund_pick.dart';
 
 final _log = getLogger('AccountDetailScreen');
 
@@ -74,9 +76,13 @@ Account buildAllAccountsVirtual(String label) => Account(
 );
 
 /// Shows transactions for a single account, with search/filter and edit/delete.
+/// With [refundOf] it is All accounts picking the expenses a refund pays back
+/// (see [openRefundPicker]): only those it can pay back are listed, a tap
+/// picks one.
 class AccountDetailScreen extends ConsumerStatefulWidget {
   final Account account;
-  const AccountDetailScreen({super.key, required this.account});
+  final RefundPick? refundOf;
+  const AccountDetailScreen({super.key, required this.account, this.refundOf});
 
   @override
   ConsumerState<AccountDetailScreen> createState() => _AccountDetailScreenState();
@@ -98,6 +104,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   TransactionFilter? _memoFilter;
   LedgerResolution? _memoResolution;
   _ComposedLedger? _memoComposed;
+
+  // The rows a refund can pay back, while picking (see _refundable).
+  List<Transaction>? _memoPickSource;
+  LedgerResolution? _memoPickResolution;
+  List<Transaction>? _memoPicked;
 
   _ComposedLedger _composeEntriesCached(
     List<Transaction> transactions, {
@@ -127,6 +138,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
 
   bool get _isReadOnly => widget.account.id == kAllAccountsId;
 
+  /// Picking the expenses a refund pays back ([AccountDetailScreen.refundOf]).
+  bool get _picking => widget.refundOf != null;
+
   /// Account scope for classification providers: null = whole ledger.
   int? get _scopeAccountId => _isReadOnly ? null : widget.account.id;
 
@@ -153,9 +167,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     // The accounts by id: an All-accounts row opens its account.
     final accountById = {for (final a in (accounts ?? const <Account>[])) a.id: a};
     // The balances in the base currency (null until loaded) and the base
-    // currency itself, for the All-accounts total.
-    final converted = _isReadOnly ? ref.watch(convertedAccountStatsProvider).value : null;
-    final baseCurrency = _isReadOnly ? ref.watch(baseCurrencyProvider).value : null;
+    // currency itself, for the All-accounts total (none while picking).
+    final converted = _isReadOnly && !_picking ? ref.watch(convertedAccountStatsProvider).value : null;
+    final baseCurrency = _isReadOnly && !_picking ? ref.watch(baseCurrencyProvider).value : null;
 
     // Adjustment inputs (extraordinary events): whether the ledger offers the
     // Adjustment filter.
@@ -181,7 +195,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
         // standalone transaction rows render as selectable items.
         List<int> visibleIds = const [];
         txStream.whenData((transactions) {
-          final composed = _composeEntriesCached(transactions, resolution: resolution, s: s);
+          final composed = _composeEntriesCached(_picking ? _refundable(transactions, resolution) : transactions, resolution: resolution, s: s);
           visibleIds = [
             for (final e in composed.entries)
               if (e is _TxEntry) e.tx.id,
@@ -191,7 +205,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(account.name),
+            title: Text(_picking ? s.refundPickTitle : account.name),
             actions: globalAppBarActions(
               context,
               ref,
@@ -242,6 +256,24 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           ),
           body: Column(
             children: [
+              // What is left of the refund to use, and which rows are listed.
+              if (widget.refundOf case final pick?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PrivacySentence(
+                        s.refundPickHeader(privacySlot(0)),
+                        figures: [fmt.currencyFormat(locale, currencySymbol(pick.currency)).format(pick.left)],
+                        key: const Key('refundPickHeader'),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(s.refundPickOnly(pick.currency), style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
               // Search bar
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -290,16 +322,23 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     // structured filter (see _composeEntries). Cached so it runs
                     // at most once per (txns, query, filter, resolution) change —
                     // not twice per build, and not on selection-only rebuilds.
-                    final composed = _composeEntriesCached(transactions, resolution: resolution, s: s);
+                    final composed = _composeEntriesCached(
+                      _picking ? _refundable(transactions, resolution) : transactions,
+                      resolution: resolution,
+                      s: s,
+                    );
                     final entries = composed.entries;
                     final annotatedTxIds = composed.annotatedTxIds;
+                    final offsets = resolution?.offsets ?? OffsetResolution.empty;
 
                     // Nothing to list: either the ledger holds no row at all
                     // (the All-accounts view lists its synthetic saving rows
                     // even before any account holds a transaction), or the
                     // search and filters match none of its rows.
                     if (entries.isEmpty) {
-                      return composed.ledgerEmpty
+                      // Picking: what can be picked is known once the ledger is resolved.
+                      if (_picking && resolution == null) return const Center(child: CircularProgressIndicator());
+                      return composed.ledgerEmpty && !_picking
                           ? EmptyState(icon: Icons.receipt_long, message: s.noTransactionsImport)
                           : EmptyState(icon: Icons.search_off, message: s.noMatchingTransactions);
                     }
@@ -331,8 +370,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                         // are accounted for via the adjustment mechanism (NAV),
                         // not as cashflow — show but exclude from totals.
                         if (annotatedTxIds.containsKey(e.tx.id)) continue;
-                        accumulate(dayTotals, ledgerDayKey(e.tx.valueDate), e.tx.currency, e.tx.amount);
-                        accumulate(monthTotals, monthKey(e.tx.valueDate), e.tx.currency, e.tx.amount);
+                        // An expense counts net of the refunds linked to it, a
+                        // refund for what is left of it.
+                        final amount = e.tx.amount < 0 ? offsets.netOf(e.tx) : offsets.residualOf(e.tx);
+                        if ((amount * 100).round() == 0) continue;
+                        accumulate(dayTotals, ledgerDayKey(e.tx.valueDate), e.tx.currency, amount);
+                        accumulate(monthTotals, monthKey(e.tx.valueDate), e.tx.currency, amount);
                       } else if (e is _AdjustmentEntry) {
                         // Synthetic "Saving for X" rows DO count, mirroring NAV's
                         // distribution of the spread over time, in the spread
@@ -367,6 +410,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                               roles: roles,
                               s: s,
                               adjustedLabel: annotatedTxIds[tx.id],
+                              offsets: offsets,
                             );
                           }
 
@@ -420,7 +464,8 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               // Summary bar
               txStream.when(
                 data: (transactions) {
-                  if (transactions.isEmpty) return const SizedBox();
+                  // Picking: no balance to show, the bar below confirms the pick.
+                  if (transactions.isEmpty || _picking) return const SizedBox();
                   if (_isReadOnly) {
                     // The balances of the accounts in view, in the base currency:
                     // the picked accounts, or every active one. An account whose
@@ -503,7 +548,16 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               ),
             ],
           ),
-          bottomNavigationBar: _selection.active
+          bottomNavigationBar: _picking
+              ? _RefundPickBar(
+                  selection: _selection,
+                  s: s,
+                  onConfirm: () => _confirmRefundPick(
+                    _refundable(txStream.value ?? const <Transaction>[], resolution),
+                    resolution?.offsets ?? OffsetResolution.empty,
+                  ),
+                )
+              : _selection.active
               ? SelectionActionBar<int>(
                   controller: _selection,
                   visibleIds: visibleIds,

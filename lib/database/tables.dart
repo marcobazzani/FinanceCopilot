@@ -452,6 +452,29 @@ class Incomes extends Table {
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
 
+/// A part of an expense that came back: [amount] of the outflow [expenseId]
+/// was paid back by the inflow [refundTransactionId] or by the refund an
+/// income record [incomeId] holds (a payslip's expense refund) — exactly one
+/// of the two. The expense counts net of it, and that part of the refund is
+/// neither income nor a refund of its own. Both sides are in one currency:
+/// [amount] is in it. Not a foreign key the database enforces: the services
+/// delete a link with either of its sides, and startup purges a link whose
+/// side is gone.
+class ExpenseOffsets extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get expenseId => integer().references(Transactions, #id)();
+  IntColumn get refundTransactionId => integer().nullable().references(Transactions, #id)();
+  IntColumn get incomeId => integer().nullable().references(Incomes, #id)();
+  RealColumn get amount => real()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  List<String> get customConstraints => [
+    'CHECK ((refund_transaction_id IS NULL) <> (income_id IS NULL))',
+    'CHECK (amount > 0)',
+  ];
+}
+
 /// Stores per-account import configuration (column mappings, skip rows, etc.)
 class ImportConfigs extends Table {
   IntColumn get id => integer().autoIncrement()();

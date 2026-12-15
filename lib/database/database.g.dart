@@ -14168,6 +14168,417 @@ class PillarAssetsCompanion extends UpdateCompanion<PillarAsset> {
   }
 }
 
+class $ExpenseOffsetsTable extends ExpenseOffsets with TableInfo<$ExpenseOffsetsTable, ExpenseOffset> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ExpenseOffsetsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _expenseIdMeta = const VerificationMeta(
+    'expenseId',
+  );
+  @override
+  late final GeneratedColumn<int> expenseId = GeneratedColumn<int>(
+    'expense_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES transactions (id)',
+    ),
+  );
+  static const VerificationMeta _refundTransactionIdMeta = const VerificationMeta('refundTransactionId');
+  @override
+  late final GeneratedColumn<int> refundTransactionId = GeneratedColumn<int>(
+    'refund_transaction_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES transactions (id)',
+    ),
+  );
+  static const VerificationMeta _incomeIdMeta = const VerificationMeta(
+    'incomeId',
+  );
+  @override
+  late final GeneratedColumn<int> incomeId = GeneratedColumn<int>(
+    'income_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES incomes (id)',
+    ),
+  );
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  @override
+  late final GeneratedColumn<double> amount = GeneratedColumn<double>(
+    'amount',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    expenseId,
+    refundTransactionId,
+    incomeId,
+    amount,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'expense_offsets';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ExpenseOffset> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('expense_id')) {
+      context.handle(
+        _expenseIdMeta,
+        expenseId.isAcceptableOrUnknown(data['expense_id']!, _expenseIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expenseIdMeta);
+    }
+    if (data.containsKey('refund_transaction_id')) {
+      context.handle(
+        _refundTransactionIdMeta,
+        refundTransactionId.isAcceptableOrUnknown(
+          data['refund_transaction_id']!,
+          _refundTransactionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('income_id')) {
+      context.handle(
+        _incomeIdMeta,
+        incomeId.isAcceptableOrUnknown(data['income_id']!, _incomeIdMeta),
+      );
+    }
+    if (data.containsKey('amount')) {
+      context.handle(
+        _amountMeta,
+        amount.isAcceptableOrUnknown(data['amount']!, _amountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ExpenseOffset map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ExpenseOffset(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      expenseId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expense_id'],
+      )!,
+      refundTransactionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}refund_transaction_id'],
+      ),
+      incomeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}income_id'],
+      ),
+      amount: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}amount'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ExpenseOffsetsTable createAlias(String alias) {
+    return $ExpenseOffsetsTable(attachedDatabase, alias);
+  }
+}
+
+class ExpenseOffset extends DataClass implements Insertable<ExpenseOffset> {
+  final int id;
+  final int expenseId;
+  final int? refundTransactionId;
+  final int? incomeId;
+  final double amount;
+  final DateTime createdAt;
+  const ExpenseOffset({
+    required this.id,
+    required this.expenseId,
+    this.refundTransactionId,
+    this.incomeId,
+    required this.amount,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['expense_id'] = Variable<int>(expenseId);
+    if (!nullToAbsent || refundTransactionId != null) {
+      map['refund_transaction_id'] = Variable<int>(refundTransactionId);
+    }
+    if (!nullToAbsent || incomeId != null) {
+      map['income_id'] = Variable<int>(incomeId);
+    }
+    map['amount'] = Variable<double>(amount);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  ExpenseOffsetsCompanion toCompanion(bool nullToAbsent) {
+    return ExpenseOffsetsCompanion(
+      id: Value(id),
+      expenseId: Value(expenseId),
+      refundTransactionId: refundTransactionId == null && nullToAbsent ? const Value.absent() : Value(refundTransactionId),
+      incomeId: incomeId == null && nullToAbsent ? const Value.absent() : Value(incomeId),
+      amount: Value(amount),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ExpenseOffset.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ExpenseOffset(
+      id: serializer.fromJson<int>(json['id']),
+      expenseId: serializer.fromJson<int>(json['expenseId']),
+      refundTransactionId: serializer.fromJson<int?>(
+        json['refundTransactionId'],
+      ),
+      incomeId: serializer.fromJson<int?>(json['incomeId']),
+      amount: serializer.fromJson<double>(json['amount']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'expenseId': serializer.toJson<int>(expenseId),
+      'refundTransactionId': serializer.toJson<int?>(refundTransactionId),
+      'incomeId': serializer.toJson<int?>(incomeId),
+      'amount': serializer.toJson<double>(amount),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  ExpenseOffset copyWith({
+    int? id,
+    int? expenseId,
+    Value<int?> refundTransactionId = const Value.absent(),
+    Value<int?> incomeId = const Value.absent(),
+    double? amount,
+    DateTime? createdAt,
+  }) => ExpenseOffset(
+    id: id ?? this.id,
+    expenseId: expenseId ?? this.expenseId,
+    refundTransactionId: refundTransactionId.present ? refundTransactionId.value : this.refundTransactionId,
+    incomeId: incomeId.present ? incomeId.value : this.incomeId,
+    amount: amount ?? this.amount,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ExpenseOffset copyWithCompanion(ExpenseOffsetsCompanion data) {
+    return ExpenseOffset(
+      id: data.id.present ? data.id.value : this.id,
+      expenseId: data.expenseId.present ? data.expenseId.value : this.expenseId,
+      refundTransactionId: data.refundTransactionId.present ? data.refundTransactionId.value : this.refundTransactionId,
+      incomeId: data.incomeId.present ? data.incomeId.value : this.incomeId,
+      amount: data.amount.present ? data.amount.value : this.amount,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ExpenseOffset(')
+          ..write('id: $id, ')
+          ..write('expenseId: $expenseId, ')
+          ..write('refundTransactionId: $refundTransactionId, ')
+          ..write('incomeId: $incomeId, ')
+          ..write('amount: $amount, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    expenseId,
+    refundTransactionId,
+    incomeId,
+    amount,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ExpenseOffset &&
+          other.id == this.id &&
+          other.expenseId == this.expenseId &&
+          other.refundTransactionId == this.refundTransactionId &&
+          other.incomeId == this.incomeId &&
+          other.amount == this.amount &&
+          other.createdAt == this.createdAt);
+}
+
+class ExpenseOffsetsCompanion extends UpdateCompanion<ExpenseOffset> {
+  final Value<int> id;
+  final Value<int> expenseId;
+  final Value<int?> refundTransactionId;
+  final Value<int?> incomeId;
+  final Value<double> amount;
+  final Value<DateTime> createdAt;
+  const ExpenseOffsetsCompanion({
+    this.id = const Value.absent(),
+    this.expenseId = const Value.absent(),
+    this.refundTransactionId = const Value.absent(),
+    this.incomeId = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  ExpenseOffsetsCompanion.insert({
+    this.id = const Value.absent(),
+    required int expenseId,
+    this.refundTransactionId = const Value.absent(),
+    this.incomeId = const Value.absent(),
+    required double amount,
+    this.createdAt = const Value.absent(),
+  }) : expenseId = Value(expenseId),
+       amount = Value(amount);
+  static Insertable<ExpenseOffset> custom({
+    Expression<int>? id,
+    Expression<int>? expenseId,
+    Expression<int>? refundTransactionId,
+    Expression<int>? incomeId,
+    Expression<double>? amount,
+    Expression<DateTime>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (expenseId != null) 'expense_id': expenseId,
+      if (refundTransactionId != null) 'refund_transaction_id': refundTransactionId,
+      if (incomeId != null) 'income_id': incomeId,
+      if (amount != null) 'amount': amount,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  ExpenseOffsetsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? expenseId,
+    Value<int?>? refundTransactionId,
+    Value<int?>? incomeId,
+    Value<double>? amount,
+    Value<DateTime>? createdAt,
+  }) {
+    return ExpenseOffsetsCompanion(
+      id: id ?? this.id,
+      expenseId: expenseId ?? this.expenseId,
+      refundTransactionId: refundTransactionId ?? this.refundTransactionId,
+      incomeId: incomeId ?? this.incomeId,
+      amount: amount ?? this.amount,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (expenseId.present) {
+      map['expense_id'] = Variable<int>(expenseId.value);
+    }
+    if (refundTransactionId.present) {
+      map['refund_transaction_id'] = Variable<int>(refundTransactionId.value);
+    }
+    if (incomeId.present) {
+      map['income_id'] = Variable<int>(incomeId.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<double>(amount.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ExpenseOffsetsCompanion(')
+          ..write('id: $id, ')
+          ..write('expenseId: $expenseId, ')
+          ..write('refundTransactionId: $refundTransactionId, ')
+          ..write('incomeId: $incomeId, ')
+          ..write('amount: $amount, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -14196,6 +14607,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PortfolioModelItemsTable portfolioModelItems = $PortfolioModelItemsTable(this);
   late final $PillarsTable pillars = $PillarsTable(this);
   late final $PillarAssetsTable pillarAssets = $PillarAssetsTable(this);
+  late final $ExpenseOffsetsTable expenseOffsets = $ExpenseOffsetsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables => allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
@@ -14223,6 +14635,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     portfolioModelItems,
     pillars,
     pillarAssets,
+    expenseOffsets,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -22092,6 +22505,24 @@ final class $$IncomesTableReferences extends BaseReferences<_$AppDatabase, $Inco
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<$ExpenseOffsetsTable, List<ExpenseOffset>> _expenseOffsetsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.expenseOffsets,
+        aliasName: 'incomes__id__expense_offsets__income_id',
+      );
+
+  $$ExpenseOffsetsTableProcessedTableManager get expenseOffsetsRefs {
+    final manager = $$ExpenseOffsetsTableTableManager(
+      $_db,
+      $_db.expenseOffsets,
+    ).filter((f) => f.incomeId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_expenseOffsetsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$IncomesTableFilterComposer extends Composer<_$AppDatabase, $IncomesTable> {
@@ -22157,6 +22588,30 @@ class $$IncomesTableFilterComposer extends Composer<_$AppDatabase, $IncomesTable
           ),
     );
     return composer;
+  }
+
+  Expression<bool> expenseOffsetsRefs(
+    Expression<bool> Function($$ExpenseOffsetsTableFilterComposer f) f,
+  ) {
+    final $$ExpenseOffsetsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.expenseOffsets,
+      getReferencedColumn: (t) => t.incomeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ExpenseOffsetsTableFilterComposer(
+            $db: $db,
+            $table: $db.expenseOffsets,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -22269,6 +22724,30 @@ class $$IncomesTableAnnotationComposer extends Composer<_$AppDatabase, $IncomesT
     );
     return composer;
   }
+
+  Expression<T> expenseOffsetsRefs<T extends Object>(
+    Expression<T> Function($$ExpenseOffsetsTableAnnotationComposer a) f,
+  ) {
+    final $$ExpenseOffsetsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.expenseOffsets,
+      getReferencedColumn: (t) => t.incomeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ExpenseOffsetsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.expenseOffsets,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$IncomesTableTableManager
@@ -22284,7 +22763,7 @@ class $$IncomesTableTableManager
           $$IncomesTableUpdateCompanionBuilder,
           (Income, $$IncomesTableReferences),
           Income,
-          PrefetchHooks Function({bool assetId})
+          PrefetchHooks Function({bool assetId, bool expenseOffsetsRefs})
         > {
   $$IncomesTableTableManager(_$AppDatabase db, $IncomesTable table)
     : super(
@@ -22342,10 +22821,12 @@ class $$IncomesTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({assetId = false}) {
+          prefetchHooksCallback: ({assetId = false, expenseOffsetsRefs = false}) {
             return PrefetchHooks(
               db: db,
-              explicitlyWatchedTables: [],
+              explicitlyWatchedTables: [
+                if (expenseOffsetsRefs) db.expenseOffsets,
+              ],
               addJoins:
                   <
                     T extends TableManagerState<
@@ -22376,7 +22857,22 @@ class $$IncomesTableTableManager
                     return state;
                   },
               getPrefetchedDataCallback: (items) async {
-                return [];
+                return [
+                  if (expenseOffsetsRefs)
+                    await $_getPrefetchedData<Income, $IncomesTable, ExpenseOffset>(
+                      currentTable: table,
+                      referencedTable: $$IncomesTableReferences._expenseOffsetsRefsTable(db),
+                      managerFromTypedResult: (p0) => $$IncomesTableReferences(
+                        db,
+                        table,
+                        p0,
+                      ).expenseOffsetsRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) => referencedItems.where(
+                        (e) => e.incomeId == item.id,
+                      ),
+                      typedResults: items,
+                    ),
+                ];
               },
             );
           },
@@ -22396,7 +22892,7 @@ typedef $$IncomesTableProcessedTableManager =
       $$IncomesTableUpdateCompanionBuilder,
       (Income, $$IncomesTableReferences),
       Income,
-      PrefetchHooks Function({bool assetId})
+      PrefetchHooks Function({bool assetId, bool expenseOffsetsRefs})
     >;
 typedef $$AssetCompositionsTableCreateCompanionBuilder =
     AssetCompositionsCompanion Function({
@@ -25454,6 +25950,497 @@ typedef $$PillarAssetsTableProcessedTableManager =
       PillarAsset,
       PrefetchHooks Function({bool pillarId, bool assetId})
     >;
+typedef $$ExpenseOffsetsTableCreateCompanionBuilder =
+    ExpenseOffsetsCompanion Function({
+      Value<int> id,
+      required int expenseId,
+      Value<int?> refundTransactionId,
+      Value<int?> incomeId,
+      required double amount,
+      Value<DateTime> createdAt,
+    });
+typedef $$ExpenseOffsetsTableUpdateCompanionBuilder =
+    ExpenseOffsetsCompanion Function({
+      Value<int> id,
+      Value<int> expenseId,
+      Value<int?> refundTransactionId,
+      Value<int?> incomeId,
+      Value<double> amount,
+      Value<DateTime> createdAt,
+    });
+
+final class $$ExpenseOffsetsTableReferences extends BaseReferences<_$AppDatabase, $ExpenseOffsetsTable, ExpenseOffset> {
+  $$ExpenseOffsetsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $TransactionsTable _expenseIdTable(_$AppDatabase db) => db.transactions.createAlias('expense_offsets__expense_id__transactions__id');
+
+  $$TransactionsTableProcessedTableManager get expenseId {
+    final $_column = $_itemColumn<int>('expense_id')!;
+
+    final manager = $$TransactionsTableTableManager(
+      $_db,
+      $_db.transactions,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_expenseIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $TransactionsTable _refundTransactionIdTable(_$AppDatabase db) =>
+      db.transactions.createAlias('expense_offsets__refund_transaction_id__transactions__id');
+
+  $$TransactionsTableProcessedTableManager? get refundTransactionId {
+    final $_column = $_itemColumn<int>('refund_transaction_id');
+    if ($_column == null) return null;
+    final manager = $$TransactionsTableTableManager(
+      $_db,
+      $_db.transactions,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_refundTransactionIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $IncomesTable _incomeIdTable(_$AppDatabase db) => db.incomes.createAlias('expense_offsets__income_id__incomes__id');
+
+  $$IncomesTableProcessedTableManager? get incomeId {
+    final $_column = $_itemColumn<int>('income_id');
+    if ($_column == null) return null;
+    final manager = $$IncomesTableTableManager(
+      $_db,
+      $_db.incomes,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_incomeIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ExpenseOffsetsTableFilterComposer extends Composer<_$AppDatabase, $ExpenseOffsetsTable> {
+  $$ExpenseOffsetsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$TransactionsTableFilterComposer get expenseId {
+    final $$TransactionsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableFilterComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$TransactionsTableFilterComposer get refundTransactionId {
+    final $$TransactionsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.refundTransactionId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableFilterComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$IncomesTableFilterComposer get incomeId {
+    final $$IncomesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.incomeId,
+      referencedTable: $db.incomes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$IncomesTableFilterComposer(
+            $db: $db,
+            $table: $db.incomes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ExpenseOffsetsTableOrderingComposer extends Composer<_$AppDatabase, $ExpenseOffsetsTable> {
+  $$ExpenseOffsetsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$TransactionsTableOrderingComposer get expenseId {
+    final $$TransactionsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableOrderingComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$TransactionsTableOrderingComposer get refundTransactionId {
+    final $$TransactionsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.refundTransactionId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableOrderingComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$IncomesTableOrderingComposer get incomeId {
+    final $$IncomesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.incomeId,
+      referencedTable: $db.incomes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$IncomesTableOrderingComposer(
+            $db: $db,
+            $table: $db.incomes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ExpenseOffsetsTableAnnotationComposer extends Composer<_$AppDatabase, $ExpenseOffsetsTable> {
+  $$ExpenseOffsetsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<double> get amount => $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt => $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$TransactionsTableAnnotationComposer get expenseId {
+    final $$TransactionsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.expenseId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$TransactionsTableAnnotationComposer get refundTransactionId {
+    final $$TransactionsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.refundTransactionId,
+      referencedTable: $db.transactions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TransactionsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.transactions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$IncomesTableAnnotationComposer get incomeId {
+    final $$IncomesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.incomeId,
+      referencedTable: $db.incomes,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$IncomesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.incomes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer: $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ExpenseOffsetsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ExpenseOffsetsTable,
+          ExpenseOffset,
+          $$ExpenseOffsetsTableFilterComposer,
+          $$ExpenseOffsetsTableOrderingComposer,
+          $$ExpenseOffsetsTableAnnotationComposer,
+          $$ExpenseOffsetsTableCreateCompanionBuilder,
+          $$ExpenseOffsetsTableUpdateCompanionBuilder,
+          (ExpenseOffset, $$ExpenseOffsetsTableReferences),
+          ExpenseOffset,
+          PrefetchHooks Function({
+            bool expenseId,
+            bool refundTransactionId,
+            bool incomeId,
+          })
+        > {
+  $$ExpenseOffsetsTableTableManager(
+    _$AppDatabase db,
+    $ExpenseOffsetsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () => $$ExpenseOffsetsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () => $$ExpenseOffsetsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () => $$ExpenseOffsetsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> expenseId = const Value.absent(),
+                Value<int?> refundTransactionId = const Value.absent(),
+                Value<int?> incomeId = const Value.absent(),
+                Value<double> amount = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+              }) => ExpenseOffsetsCompanion(
+                id: id,
+                expenseId: expenseId,
+                refundTransactionId: refundTransactionId,
+                incomeId: incomeId,
+                amount: amount,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int expenseId,
+                Value<int?> refundTransactionId = const Value.absent(),
+                Value<int?> incomeId = const Value.absent(),
+                required double amount,
+                Value<DateTime> createdAt = const Value.absent(),
+              }) => ExpenseOffsetsCompanion.insert(
+                id: id,
+                expenseId: expenseId,
+                refundTransactionId: refundTransactionId,
+                incomeId: incomeId,
+                amount: amount,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ExpenseOffsetsTable, ExpenseOffset>(table),
+                  $$ExpenseOffsetsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                expenseId = false,
+                refundTransactionId = false,
+                incomeId = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (expenseId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.expenseId,
+                                    referencedTable: $$ExpenseOffsetsTableReferences._expenseIdTable(db),
+                                    referencedColumn: $$ExpenseOffsetsTableReferences._expenseIdTable(db).id,
+                                  )
+                                  as T;
+                        }
+                        if (refundTransactionId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.refundTransactionId,
+                                    referencedTable: $$ExpenseOffsetsTableReferences._refundTransactionIdTable(db),
+                                    referencedColumn: $$ExpenseOffsetsTableReferences._refundTransactionIdTable(db).id,
+                                  )
+                                  as T;
+                        }
+                        if (incomeId) {
+                          state =
+                              state.withJoin(
+                                    currentTable: table,
+                                    currentColumn: table.incomeId,
+                                    referencedTable: $$ExpenseOffsetsTableReferences._incomeIdTable(db),
+                                    referencedColumn: $$ExpenseOffsetsTableReferences._incomeIdTable(db).id,
+                                  )
+                                  as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$ExpenseOffsetsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ExpenseOffsetsTable,
+      ExpenseOffset,
+      $$ExpenseOffsetsTableFilterComposer,
+      $$ExpenseOffsetsTableOrderingComposer,
+      $$ExpenseOffsetsTableAnnotationComposer,
+      $$ExpenseOffsetsTableCreateCompanionBuilder,
+      $$ExpenseOffsetsTableUpdateCompanionBuilder,
+      (ExpenseOffset, $$ExpenseOffsetsTableReferences),
+      ExpenseOffset,
+      PrefetchHooks Function({
+        bool expenseId,
+        bool refundTransactionId,
+        bool incomeId,
+      })
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -25487,4 +26474,5 @@ class $AppDatabaseManager {
   $$PortfolioModelItemsTableTableManager get portfolioModelItems => $$PortfolioModelItemsTableTableManager(_db, _db.portfolioModelItems);
   $$PillarsTableTableManager get pillars => $$PillarsTableTableManager(_db, _db.pillars);
   $$PillarAssetsTableTableManager get pillarAssets => $$PillarAssetsTableTableManager(_db, _db.pillarAssets);
+  $$ExpenseOffsetsTableTableManager get expenseOffsets => $$ExpenseOffsetsTableTableManager(_db, _db.expenseOffsets);
 }

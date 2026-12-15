@@ -728,21 +728,30 @@ final _incomeExpenseDataProvider = FutureProvider<_IncomeExpenseData?>((ref) asy
   // `currency`, optionally `asset_id` for [keep]), up to the as-of cutoff and
   // in query order, as (value date, amount in base at that day's rate). A
   // record whose currency has no rate that day is left out rather than
-  // mis-summed — and counted.
+  // mis-summed — and counted. [amountOf] counts a record for part of its
+  // amount (none at all: left out).
   var rowsWithoutRate = 0;
-  Future<List<(DateTime, double)>> incomeInBase(String sql, {bool Function(int? assetId)? keep, List<int>? ids}) async {
+  Future<List<(DateTime, double)>> incomeInBase(
+    String sql, {
+    bool Function(int? assetId)? keep,
+    List<int>? ids,
+    double Function(int id, double amount)? amountOf,
+  }) async {
     final converted = <(DateTime, double)>[];
     for (final row in await db.customSelect(sql).get()) {
       if (keep != null && !keep(row.readNullable<int>('asset_id'))) continue;
       final dt = DateTime.fromMillisecondsSinceEpoch(row.read<int>('date') * 1000);
       if (!includeDayKey(toDayKey(dt))) continue;
+      final id = row.read<int>('id');
+      final amount = amountOf == null ? row.read<double>('amount') : amountOf(id, row.read<double>('amount'));
+      if (amountOf != null && (amount * 100).round() == 0) continue;
       final rate = await rates.getRate(row.read<String>('currency'), toDayKey(dt));
       if (rate == null) {
         rowsWithoutRate++;
         continue;
       }
-      converted.add((dt, row.read<double>('amount') * rate));
-      ids?.add(row.read<int>('id'));
+      converted.add((dt, amount * rate));
+      ids?.add(id);
     }
     return converted;
   }
@@ -773,13 +782,16 @@ final _incomeExpenseDataProvider = FutureProvider<_IncomeExpenseData?>((ref) asy
   // 1b. Refund Income records: money received that is not personal income
   // but lands in the bank, so it is inside the savings change and lowers
   // the derived expenses. Kept per year and per month so the cash-flow
-  // Sankey can show it.
+  // Sankey can show it. The part of a record linked to paying expenses back
+  // is no refund of its own: those expenses count net of it.
+  final offsets = (await ref.watch(ledgerSnapshotProvider.future)).offsets;
   final refundByYear = <int, double>{};
   final refundByMonth = <(int, int), double>{};
   final refundIds = <int>[];
   final refundRows = await incomeInBase(
     "SELECT id, value_date AS date, amount, currency FROM incomes WHERE type = 'refund' ORDER BY value_date ASC",
     ids: refundIds,
+    amountOf: (id, amount) => amount - (offsets.usedOfIncome[id] ?? 0),
   );
   for (final (dt, amount) in refundRows) {
     refundByYear[dt.year] = (refundByYear[dt.year] ?? 0) + amount;
@@ -957,8 +969,10 @@ final _spendingByCategoryProvider = FutureProvider<SpendingByCategoryData>((ref)
   final baseCurrency = await ref.watch(baseCurrencyProvider.future);
   final rates = _RateResolver(ref.watch(exchangeRateServiceProvider), baseCurrency);
   final now = ref.watch(currentDateProvider);
-  final roles = await ref.watch(ledgerRolesProvider.future);
+  // The rows the ledger explains and the refunds linked to expenses, from one read.
+  final ledger = await ref.watch(ledgerSnapshotProvider.future);
   final adjustments = await ref.watch(adjustmentInputsProvider.future);
+  final offsetInputs = await ref.watch(expenseOffsetInputsProvider.future);
   // Same cutoff as the yearly Income/Expense/Savings figures.
   final wayback = ref.watch(waybackDateProvider) != null;
   return aggregateSpendingByCategory(
@@ -968,9 +982,11 @@ final _spendingByCategoryProvider = FutureProvider<SpendingByCategoryData>((ref)
     baseCurrency: baseCurrency,
     now: now,
     through: wayback ? now : null,
-    excludedIds: roles.keys.toSet(),
+    excludedIds: ledger.roles.keys.toSet(),
     // The ledger's "Saving for X" rows: what the spread saving plans set
     // aside, which the yearly savings already went down by.
-    savingItems: resolveSavingItems(transactions: txs, adjustments: adjustments),
+    savingItems: resolveSavingItems(transactions: txs, adjustments: adjustments, offsets: offsetInputs),
+    // Each expense net of the refunds linked to it.
+    offsets: ledger.offsets,
   );
 });

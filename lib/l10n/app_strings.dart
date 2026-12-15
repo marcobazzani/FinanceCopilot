@@ -931,6 +931,45 @@ class AppStrings {
   String get incomeSplitOverAllocated => _it ? 'Eccedenza: ' : 'Over by: ';
   String get spreadSpendingMenu => _it ? 'Spalma spesa' : 'Spread spending';
   String get flagAsAdjustmentTooltip => _it ? 'Segna come rettifica' : 'Mark as adjustment';
+
+  // ── Refunds of expenses ──
+  String get markAsRefundMenu => _it ? 'Segna come rimborso…' : 'Mark as a refund…';
+  String refundForLabel(String expense) => _it ? 'Rimborso: $expense' : 'Refund: $expense';
+  String refundForManyLabel(int n) => _it ? 'Rimborso di $n spese' : 'Refund of $n expenses';
+  String refundedNetLabel(String net) => _it ? 'Netto: $net' : 'Net: $net';
+  String get refundPickTitle => _it ? 'Scegli le spese rimborsate' : 'Pick the expenses refunded';
+  String refundPickHeader(String left) => _it
+      ? 'Rimborso da usare: $left. Tocca le spese che paga, poi conferma.'
+      : 'Refund left to use: $left. Tap the expenses it pays back, then confirm.';
+  String refundPickOnly(String currency) => _it
+      ? 'Sono elencate le uscite in $currency non ancora rimborsate per intero e che il registro non spiega già (trasferimenti, storni, rettifiche).'
+      : 'Listed: the outflows in $currency not refunded in full yet, that the ledger does not explain already (transfers, no-ops, adjustments).';
+  String refundPickConfirm(int n) =>
+      _it ? (n == 1 ? 'Usa per 1 spesa' : 'Usa per $n spese') : (n == 1 ? 'Use for 1 expense' : 'Use for $n expenses');
+  String get refundAllocateTitle => _it ? 'Quanto rimborsa di ogni spesa' : 'How much of each expense it pays back';
+  String refundLeftOf(String left, String total) => _it ? 'Rimborso da usare: $left di $total' : 'Refund left to use: $left of $total';
+  String refundExpenseLeft(String left) => _it ? 'Da rimborsare: $left' : 'Not refunded yet: $left';
+  String get refundTooMuch => _it ? 'Più di quanto resta' : 'More than what is left';
+  String get refundLink => _it ? 'Collega' : 'Link';
+  String refundLinkedSnack(int n) => _it
+      ? (n == 1 ? 'Rimborso collegato a 1 spesa' : 'Rimborso collegato a $n spese')
+      : (n == 1 ? 'Refund linked to 1 expense' : 'Refund linked to $n expenses');
+  String get refundNothingLeft => _it ? 'Questo rimborso è già usato per intero.' : 'All of this refund is used already.';
+  String get refundLinkRefused => _it
+      ? 'Non collegato: non ci sta più in ciò che resta del rimborso o delle spese. Riprova.'
+      : 'Not linked: it no longer fits in what is left of the refund or of the expenses. Try again.';
+  String get refundsOfExpense => _it ? 'Rimborsi' : 'Refunds';
+  String get expensesOfRefund => _it ? 'Spese rimborsate' : 'Expenses paid back';
+  String get unlinkRefund => _it ? 'Scollega' : 'Unlink';
+  String get refundLinkNotCounted => _it
+      ? 'Non conteggiato: il registro spiega già una delle due righe, o non ci sta più'
+      : 'Not counted: the ledger explains one of its rows otherwise, or it no longer fits';
+  String payslipRefundOn(String date) => _it ? 'Rimborso in busta paga del $date' : 'Payslip refund of $date';
+  String refundUsedFor(int n) =>
+      _it ? (n == 1 ? 'usato per 1 spesa' : 'usato per $n spese') : (n == 1 ? 'used for 1 expense' : 'used for $n expenses');
+  String offsetEditConflict(String linked) => _it
+      ? 'Ha rimborsi collegati per $linked: scollegali prima di cambiarne importo, valuta, tipo o stato.'
+      : 'It has $linked of linked refunds: unlink them before changing its amount, currency, type or status.';
   String get flagAsAdjustmentTitle => _it ? 'Segna come rettifica' : 'Mark as adjustment';
   String get flagAsAdjustmentInflow => _it ? 'Entrata di riferimento' : 'Reference inflow';
   String flagAsAdjustmentBody(String amount) =>
@@ -1611,6 +1650,8 @@ class AppStrings {
     LedgerRole.noOp => _it ? 'Storno' : 'No-op',
     LedgerRole.adjustment => _it ? 'Rettifica' : 'Adjustment',
     LedgerRole.cancelled => _it ? 'Annullato' : 'Cancelled',
+    LedgerRole.refunded => _it ? 'Rimborsata' : 'Refunded',
+    LedgerRole.refund => _it ? 'Rimborso di spese' : 'Refund of expenses',
   };
   String notCategorizableBecause(String role) => _it
       ? 'Non classificabile: $role. Questi movimenti sono già spiegati dal registro e non partecipano alla categorizzazione.'
@@ -1618,8 +1659,8 @@ class AppStrings {
   // A ledger row's category badge opens the classification card on the row.
   String get classifyTransaction => _it ? 'Classifica' : 'Classify';
   String get transactionNotClassifiable => _it
-      ? 'Questa transazione non si può classificare: il registro la spiega già (trasferimento, storno, rettifica o annullata).'
-      : 'This transaction cannot be classified: the ledger already explains it (a transfer, no-op, adjustment or cancelled row).';
+      ? 'Questa transazione non si può classificare: il registro la spiega già (trasferimento, storno, rettifica, rimborso o annullata).'
+      : 'This transaction cannot be classified: the ledger already explains it (a transfer, no-op, adjustment, refund or cancelled row).';
 
   // Spending by category chart
   String get spendingByCategoryTitle => _it ? 'Dove vanno i soldi' : 'Where the money goes';
@@ -1630,6 +1671,8 @@ class AppStrings {
       ? 'Nessuna entrata o spesa da mostrare. Importa i movimenti e usa la procedura guidata per assegnare le categorie.'
       : 'No income or spending to show yet. Import transactions and use the wizard to assign categories.';
   String get sankeyRefunds => _it ? 'Rimborsi ricevuti' : 'Refunds received';
+  String get sankeyRefundedInOtherPeriods => _it ? 'Rimborsato in un altro periodo' : 'Refunded in another period';
+  String get sankeyRefundsForOtherPeriods => _it ? 'Rimborsi di spese di altri periodi' : "Refunds for other periods' expenses";
   String get sankeyUntrackedIncome => _it ? 'Entrate non tracciate' : 'Untracked income';
   String get sankeyUntrackedExpenses => _it ? 'Spese non tracciate' : 'Untracked expenses';
   String get sankeyFromSavings => _it ? 'Dai risparmi' : 'From savings';
@@ -1943,6 +1986,10 @@ class AppStrings {
             '$expenses: income less savings, as in "$yearByYear" and "$sankey".';
   String get cfAllCategories => _it ? 'Tutte le categorie' : 'All categories';
   String get cfRefundsNote => _it ? 'Soldi tornati per cose comprate' : 'Money back for things you bought';
+  String get cfRefundedInOtherPeriodsNote =>
+      _it ? 'Spese di questo periodo il cui rimborso è arrivato in un altro' : "This period's expenses whose refund came in another period";
+  String get cfRefundsForOtherPeriodsNote =>
+      _it ? 'Rimborsi arrivati in questo periodo per spese di un altro' : "Refunds that came in this period for another period's expenses";
   String get cfUntrackedExpensesNote =>
       _it ? 'Spese che nessuna transazione mostra: contanti, conti non importati' : 'Expenses no transaction shows: cash, accounts not imported';
   String get cfUntrackedIncomeNote => _it

@@ -24,6 +24,8 @@ import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/asset_event_service.dart';
 import 'package:finance_copilot/services/domain/asset_service.dart';
 import 'package:finance_copilot/services/domain/buffer_service.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart';
 import 'package:finance_copilot/services/domain/extraordinary_event_service.dart';
 import 'package:finance_copilot/services/domain/income_service.dart';
 import 'package:finance_copilot/services/market/exchange_rate_service.dart';

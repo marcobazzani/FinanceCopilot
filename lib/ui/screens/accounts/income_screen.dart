@@ -7,7 +7,10 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/market/exchange_rate_service.dart';
 import 'package:finance_copilot/services/import/import_service.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart' show AppliedOffset, RefundSource;
 import 'package:finance_copilot/services/providers/providers.dart';
+import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart' show openRefundPicker;
+import 'package:finance_copilot/ui/screens/accounts/refund_links_section.dart';
 import 'package:finance_copilot/utils/date_parser.dart' show tryParseUserDate;
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
 import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show currencySymbol;
@@ -84,6 +87,11 @@ class _IncomeScreenState extends ConsumerState<IncomeScreen> {
     final locale = ref.watch(appLocaleProvider).value ?? Platform.localeName;
     final amtFormat = fmt.amountFormat(locale);
     final dateFmt = fmt.shortDateFormat(locale);
+    // How many expenses each refund record pays back.
+    final paidBack = <int, int>{};
+    for (final a in ref.watch(ledgerSnapshotProvider).value?.offsets.applied ?? const <AppliedOffset>[]) {
+      if (a.link.incomeId case final id?) paidBack[id] = (paidBack[id] ?? 0) + 1;
+    }
 
     return KeyboardListener(
       focusNode: _focusNode,
@@ -139,11 +147,28 @@ class _IncomeScreenState extends ConsumerState<IncomeScreen> {
                               style: const TextStyle(fontWeight: FontWeight.w600),
                             ),
                             subtitle: Text(
-                              '${dateFmt.format(income.valueDate)} · ${s.incomeTypeName(income.type)}',
+                              [
+                                dateFmt.format(income.valueDate),
+                                s.incomeTypeName(income.type),
+                                if (paidBack[income.id] case final n?) s.refundUsedFor(n),
+                              ].join(' · '),
                             ),
-                            trailing: Text(
-                              income.currency,
-                              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  income.currency,
+                                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+                                ),
+                                // A payslip's refund pays expenses back, as a refund inflow does.
+                                if (income.type == IncomeType.refund)
+                                  IconButton(
+                                    key: ValueKey('incomeMarkAsRefund_${income.id}'),
+                                    icon: const Icon(Icons.link, size: 20),
+                                    tooltip: s.markAsRefundMenu,
+                                    onPressed: () => openRefundPicker(context, ref, RefundSource.income(income.id)),
+                                  ),
+                              ],
                             ),
                             onTap: () => _showEditDialog(context, income),
                           ),
@@ -241,6 +266,7 @@ class _IncomeScreenState extends ConsumerState<IncomeScreen> {
         initialType: income.type,
         initialCurrency: income.currency,
         canDelete: true,
+        incomeId: income.id,
       ),
     );
     if (result == null) return;
@@ -257,6 +283,22 @@ class _IncomeScreenState extends ConsumerState<IncomeScreen> {
     if (date == null || amount == null) {
       if (context.mounted) {
         showInfoSnack(context, s.invalidDateOrAmount);
+      }
+      return;
+    }
+
+    // The expenses its refund pays back must still fit: unlinked first, never
+    // stretched or dropped by an edit.
+    final conflict = await ref
+        .read(expenseOffsetServiceProvider)
+        .conflictForIncome(income.id, amount: amount, currency: result.currency, type: result.type);
+    if (conflict != null) {
+      if (context.mounted) {
+        showInfoSnack(
+          context,
+          s.offsetEditConflict(privacySlot(0)),
+          maskedFigures: [fmt.currencyFormat(_locale, currencySymbol(income.currency)).format(conflict.linked)],
+        );
       }
       return;
     }
@@ -318,6 +360,7 @@ class _IncomeFormDialog extends ConsumerStatefulWidget {
     required this.initialType,
     required this.initialCurrency,
     this.canDelete = false,
+    this.incomeId,
   });
 
   final String title;
@@ -327,6 +370,9 @@ class _IncomeFormDialog extends ConsumerStatefulWidget {
   final IncomeType initialType;
   final String initialCurrency;
   final bool canDelete;
+
+  /// The record edited: the expenses its refund pays back are listed.
+  final int? incomeId;
 
   @override
   ConsumerState<_IncomeFormDialog> createState() => _IncomeFormDialogState();
@@ -358,6 +404,8 @@ class _IncomeFormDialogState extends ConsumerState<_IncomeFormDialog> {
     final confirm = FilledButton(onPressed: _close, child: Text(widget.confirmLabel));
     return AlertDialog(
       title: Text(widget.title),
+      // The expenses a refund pays back can be many.
+      scrollable: true,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
         child: Column(
@@ -393,6 +441,7 @@ class _IncomeFormDialogState extends ConsumerState<_IncomeFormDialog> {
               items: ExchangeRateService.allCurrencies.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
               onChanged: (v) => setState(() => _currency = v!),
             ),
+            if (widget.incomeId case final id?) RefundLinksSection.income(id),
           ],
         ),
       ),

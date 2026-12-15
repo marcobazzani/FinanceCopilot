@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
 import 'package:finance_copilot/utils/income_split.dart';
 import 'package:finance_copilot/utils/logger.dart';
 import 'package:finance_copilot/utils/visualization_clock.dart';
@@ -83,15 +84,17 @@ class IncomeService {
     return rows > 0;
   }
 
-  Future<int> delete(int id) async {
-    _log.warning('delete: income id=$id');
-    return (_db.delete(_db.incomes)..where((i) => i.id.equals(id))).go();
-  }
+  /// Deletes the record with the expenses its refund was linked to paying
+  /// back (the links, not the expenses).
+  Future<int> delete(int id) => deleteMany([id]);
 
   Future<int> deleteMany(List<int> ids) {
     if (ids.isEmpty) return Future.value(0);
     _log.warning('deleteMany: ${ids.length} incomes');
-    return (_db.delete(_db.incomes)..where((i) => i.id.isIn(ids))).go();
+    return _db.transaction(() async {
+      await ExpenseOffsetService(_db).deleteForIncomes(ids);
+      return (_db.delete(_db.incomes)..where((i) => i.id.isIn(ids))).go();
+    });
   }
 
   Future<void> bulkCreate(List<IncomesCompanion> entries) async {

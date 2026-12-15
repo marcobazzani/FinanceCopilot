@@ -7,6 +7,8 @@ import 'package:finance_copilot/services/classification/description_normalizer.d
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
 import 'package:finance_copilot/services/classification/rule_service.dart';
 import 'package:finance_copilot/services/classification/spending_by_category.dart' show RateLookup;
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart';
 import 'package:finance_copilot/services/domain/extraordinary_event_service.dart';
 import 'package:finance_copilot/services/import/stored_import_data.dart' show decodeRawMetadata;
 import 'package:finance_copilot/utils/logger.dart';
@@ -169,7 +171,10 @@ class RuleMatchCount {
 class LedgerSnapshot {
   final List<Transaction> transactions;
   final Map<int, LedgerRole> roles;
-  const LedgerSnapshot(this.transactions, this.roles);
+
+  /// The refunds linked to expenses that apply (see [resolveLedger]).
+  final OffsetResolution offsets;
+  const LedgerSnapshot(this.transactions, this.roles, {this.offsets = OffsetResolution.empty});
 
   bool isExcluded(Transaction t) => roles.containsKey(t.id);
 
@@ -193,11 +198,12 @@ class TransactionClassifierService {
   Future<LedgerSnapshot> loadLedger() async {
     final all = await _db.select(_db.transactions).get();
     final adj = await _events.getAdjustmentInputs();
-    return LedgerSnapshot(all, resolveLedgerRoles(transactions: all, adjustments: adj));
+    final resolution = resolveLedger(transactions: all, adjustments: adj, offsets: await ExpenseOffsetService(_db).getInputs());
+    return LedgerSnapshot(all, resolution.roles, offsets: resolution.offsets);
   }
 
   /// Re-emits a fresh [LedgerSnapshot] whenever transactions or anything the
-  /// adjustment resolution depends on changes.
+  /// adjustment and refund resolution depends on changes.
   ///
   /// The SQL text must be unique among the app's trigger streams: drift shares
   /// stream queries by their SQL, so a plain `SELECT 1` would be merged with
@@ -207,7 +213,14 @@ class TransactionClassifierService {
     return _db
         .customSelect(
           "SELECT 'ledger' AS trigger",
-          readsFrom: {_db.transactions, _db.extraordinaryEvents, _db.extraordinaryEventEntries, _db.bufferTransactions},
+          readsFrom: {
+            _db.transactions,
+            _db.extraordinaryEvents,
+            _db.extraordinaryEventEntries,
+            _db.bufferTransactions,
+            _db.expenseOffsets,
+            _db.incomes,
+          },
         )
         .watch()
         .asyncMap((_) => loadLedger());
@@ -217,7 +230,8 @@ class TransactionClassifierService {
 
   /// Apply all active rules (priority order, first match wins) to the rows
   /// that take part in categorization. Ledger-excluded rows are skipped and,
-  /// if they still carry a category from before, cleared.
+  /// if they still carry a category from before, cleared — unless their role
+  /// keeps it ([LedgerRole.keepsCategory]: a refund link explains them).
   ///
   /// [overwrite] = false: only rows without a category are touched.
   /// [overwrite] = true: rows matching a rule get that category even if they
@@ -240,7 +254,7 @@ class TransactionClassifierService {
       if (accountId != null && tx.accountId != accountId) continue;
       if (ledger.isExcluded(tx)) {
         excluded++;
-        if (tx.categoryId != null) (byCategory[null] ??= []).add(tx.id);
+        if (tx.categoryId != null && !ledger.roles[tx.id]!.keepsCategory) (byCategory[null] ??= []).add(tx.id);
         continue;
       }
       if (!overwrite && tx.categoryId != null) continue;
