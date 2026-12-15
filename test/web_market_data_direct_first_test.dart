@@ -183,6 +183,46 @@ void main() {
     expect(page.scripts, 2);
   });
 
+  // Pinned bug: macOS hands the page's answer back as the native dictionary —
+  // a Map<Object?, Object?>, its rows too, every number a double — and it was
+  // dropped as no answer, then every hit as having no id: through the
+  // WebView, no search hit ever came back there.
+  test("the page's answer as macOS hands it back: a native dictionary of doubles", () async {
+    Object? native(Object? json) => switch (json) {
+      final Map<String, dynamic> map => <Object?, Object?>{for (final e in map.entries) e.key: native(e.value)},
+      final List<dynamic> list => <Object?>[for (final e in list) native(e)],
+      final int number => number.toDouble(),
+      _ => json,
+    };
+    final svc = WebMarketDataService(db, dio: _client([], (_) => null));
+    addTearDown(svc.dispose);
+    svc.webViewControllerForTest = _Page(script: () => native(_swdaSearch()));
+
+    final hits = await svc.search('SWDA');
+
+    expect(hits, isNotEmpty);
+    expect(hits.map((h) => (h.symbol, h.cid)), contains(('SWDA', 46925)));
+  });
+
+  test("a price history read in the WebView's page, as macOS hands it back", () async {
+    final svc = WebMarketDataService(db, dio: _client([], (_) => null));
+    addTearDown(svc.dispose);
+    svc.webViewControllerForTest = _Page(
+      script: () => <Object?, Object?>{
+        'data': <Object?>[
+          <Object?, Object?>{'rowDateTimestamp': '2026-03-02T00:00:00Z', 'last_closeRaw': 101.5},
+        ],
+      },
+    );
+
+    final prices = await svc.fetchHistoricalPricesForListing(
+      const ProviderSearchResult(cid: 46925, description: 'World', symbol: 'SWDA', exchange: 'Milan', flag: '', type: 'etf'),
+      DateTime(2026, 3, 1),
+    );
+
+    expect(prices, {DateTime(2026, 3, 2): 101.5});
+  });
+
   test('a failed Cloudflare solve is not started over for a while; a refresh asks again at once', () async {
     final requests = <RequestOptions>[];
     var solves = 0;

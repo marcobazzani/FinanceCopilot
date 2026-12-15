@@ -549,12 +549,16 @@ class WebMarketDataService extends MarketPriceService {
         return decoded as Map<String, dynamic>;
       }
       final value = result.value;
-      if (value is Map<String, dynamic>) {
-        if (value.containsKey('__error')) {
-          _log.warning('_fetchViaJsFetch: $url -> error ${value['__error']}');
+      // The platforms hand the script's object back in different shapes: JSON
+      // decoded on Windows and Android, the native dictionary (a
+      // Map<Object?, Object?>, its rows too) on macOS. One shape for all.
+      if (value is Map) {
+        final map = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
+        if (map.containsKey('__error')) {
+          _log.warning('_fetchViaJsFetch: $url -> error ${map['__error']}');
           return null;
         }
-        return value;
+        return map;
       }
       // If returned as string, decode it
       if (value is String) {
@@ -1184,8 +1188,14 @@ class WebMarketDataService extends MarketPriceService {
   ///    verify a match; it can now short-circuit.
   static ProviderSearchResult? _parseSearchResult(Object? entry) {
     if (entry is! Map) return null;
-    final cid = entry['id'];
-    if (cid is! int) return null;
+    // An int, or the same id as a whole double: macOS hands the numbers of an
+    // answer read in the WebView's page back as doubles.
+    final cid = switch (entry['id']) {
+      final int id => id,
+      final double id when id == id.truncateToDouble() => id.toInt(),
+      _ => null,
+    };
+    if (cid == null) return null;
     String field(String key) => (entry[key] as String?)?.trim() ?? '';
     String firstOf(List<String> keys) => keys.map(field).firstWhere((v) => v.isNotEmpty, orElse: () => '');
 

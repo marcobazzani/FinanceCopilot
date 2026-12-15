@@ -149,6 +149,26 @@ jobs:
         timeout-minutes: 10
         run: flutter test integration_test/provider_search_contract_test.dart -d macos --dart-define=DB_FILE_NAME=finance_copilot_test.db --dart-define=SLOW_TESTS=true
 
+      # Blocking, retried once like the live data fetch test below. The app asks
+      # the provider with plain requests first and starts the headless WebView
+      # only once one is refused; both ways must bring the data back. Plain
+      # requests refused: every session starts the WebView again (seconds on
+      # Windows). The WebView way broken: no data wherever plain requests are
+      # refused.
+      - name: Run provider transport contract test
+        if: matrix.device == 'macos'
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2; do
+            if flutter test integration_test/provider_transport_contract_test.dart -d macos --dart-define=DB_FILE_NAME=finance_copilot_test.db --dart-define=SLOW_TESTS=true; then
+              exit 0
+            fi
+            echo "::warning::provider transport contract attempt $attempt failed; the provider may be throttling this runner"
+            if [ "$attempt" = 1 ]; then sleep 90; fi
+          done
+          echo "::error::provider transport contract failed twice: plain requests are refused, or the WebView way brings no data"
+          exit 1
+
       # Blocking (it used to be continue-on-error, and that is precisely how a
       # completely broken price pipeline shipped: the suite was red for weeks
       # and nobody looked, until a user reported "Instrument not found" for a
