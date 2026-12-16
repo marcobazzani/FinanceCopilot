@@ -10,7 +10,7 @@ export 'normalizer/statement_tokens.dart' show stripStatementNoise;
 /// Bump whenever the extraction logic changes so stored
 /// `merchant_key` / `counterparty` / `entry_kind` columns are recomputed on
 /// next startup (see `TransactionClassifierService.recomputeKeysIfStale`).
-const int normalizerVersion = 2;
+const int normalizerVersion = 3;
 
 /// Longest merchant key stored; longer names are truncated after squashing.
 const int maxMerchantKeyLength = 32;

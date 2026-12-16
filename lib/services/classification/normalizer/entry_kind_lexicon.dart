@@ -85,7 +85,7 @@ final List<(BankEntryKind, List<KindPhrase>)> entryKindLexicon = [
     BankEntryKind.transfer,
     _phrases([
       'bonifico', 'giroconto', 'disposizione di pagamento', '^sct', '^mobile sct', 'transfer*', 'accredit*', //
-      'pagamento da parte di', 'pagamento a favore di', '^to', '^pagamento\$', '^payment\$',
+      'pagamento da parte di', 'pagamento a favore di', '^pagamento da', '^payment from', '^to', '^pagamento\$', '^payment\$',
     ]),
   ),
 ];
@@ -118,13 +118,18 @@ BankEntryKind? kindOf(String text) {
 
 /// Kind from the bank's label when present, else from the description head
 /// (the short causale before ` - `, or the first [headLength] characters).
+/// A top-up label is the bank's word for any money added to the account; the
+/// line says where it came from: a payment from someone (`Pagamento da X`)
+/// is a transfer received, not a top-up from one's own card.
 BankEntryKind detectEntryKind({required String? typeHint, required String description, int headLength = 48}) {
-  if (typeHint != null) {
-    final k = kindOf(typeHint);
-    if (k != null) return k;
-  }
   final head = description.contains(' - ')
       ? description.substring(0, description.indexOf(' - '))
       : (description.length > headLength ? description.substring(0, headLength) : description);
-  return kindOf(head) ?? BankEntryKind.unknown;
+  final fromLine = kindOf(head);
+  if (typeHint != null) {
+    final k = kindOf(typeHint);
+    if (k == BankEntryKind.cardTopUp && fromLine == BankEntryKind.transfer) return BankEntryKind.transfer;
+    if (k != null) return k;
+  }
+  return fromLine ?? BankEntryKind.unknown;
 }

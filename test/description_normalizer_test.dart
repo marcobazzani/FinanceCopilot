@@ -157,6 +157,21 @@ void main() {
       expect(a.counterparty, '*1172');
     });
 
+    test('money added from someone else under a top-up label is a transfer received, named after them; a card top-up stays one', () {
+      // The bank labels every inflow that adds money "Ricarica" (Top-Up): from
+      // one's own card, or a payment received from a person or a company.
+      final person = n('Pagamento da JOHN DOE', inflow: true, meta: {'Tipo': 'Ricarica'});
+      expect(person.entryKind, BankEntryKind.transfer, reason: 'a declared top-up would be a transfer of own money, never categorizable');
+      expect(person.counterparty, 'JOHN DOE');
+      expect(person.merchantKey, 'JOHNDOE');
+      final company = n('Pagamento da ACME UTILITY SPA', inflow: true, meta: {'Tipo': 'Ricarica'});
+      expect((company.entryKind, company.merchantKey), (BankEntryKind.transfer, 'ACMEUTILITYSPA'));
+      final english = n('Payment from JOHN DOE', inflow: true, meta: {'Type': 'Top-Up'});
+      expect((english.entryKind, english.merchantKey), (BankEntryKind.transfer, 'JOHNDOE'));
+      expect(n('Ricarica di *1172', inflow: true, meta: {'Tipo': 'Ricarica'}).entryKind, BankEntryKind.cardTopUp);
+      expect(n('Pagamento da parte di JOHN DOE', inflow: true, meta: {'Tipo': 'Pagamento'}).merchantKey, 'JOHNDOE');
+    });
+
     test('plain merchant names', () {
       expect(n("Autostrade per l'Italia").merchantKey, 'AUTOSTRADEPERLITALIA');
       expect(n('Pizzikotto Vignola').merchantKey, 'PIZZIKOTTOVIGNOLA');

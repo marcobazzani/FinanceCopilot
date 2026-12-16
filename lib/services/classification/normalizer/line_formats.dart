@@ -207,7 +207,7 @@ const List<LineFormat> statementLineFormats = [
   AfterMarkerFormat('atmAt', ['Prelievo di contanti presso', 'Prelievo Bancomat']),
   PrefixedFormat([
     'C-POS', 'POS', 'SDD', 'MOBILE SCT', 'SCT', 'STO', 'ATM', 'ONLINE', 'To', 'From', //
-    'Pagamento da parte di', 'Pagamento a favore di', 'Payment from', 'Transfer to', 'Transfer from',
+    'Pagamento da parte di', 'Pagamento a favore di', 'Pagamento da', 'Payment from', 'Transfer to', 'Transfer from',
   ]),
   TopUpFormat(),
   CausaleDetailFormat(),
