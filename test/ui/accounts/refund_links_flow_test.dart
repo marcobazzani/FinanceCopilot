@@ -158,7 +158,10 @@ void main() {
     try {
       await markAsRefund(tester, 'Shoes returned');
       expect(find.text(s.refundPickTitle), findsOneWidget);
-      expect(find.text(s.refundPickHeader(euro.format(100))), findsOneWidget);
+      // All of a refund that is no income is offered, and what is still free of it.
+      expect(field(tester, const Key('refundPart')), figure(100));
+      expect(find.text(s.refundPartFree(euro.format(100))), findsOneWidget);
+      expect(find.byKey(const Key('refundPartIncomeHint')), findsNothing);
       expect(find.text(s.refundPickOnly('EUR')), findsOneWidget);
       for (final listed in ['Shoes', 'Groceries', 'Train']) {
         expect(find.text(listed), findsOneWidget, reason: listed);
@@ -298,7 +301,8 @@ void main() {
       expect(find.descendant(of: section, matching: find.text(s.expensesOfRefund)), findsOneWidget);
       expect(find.descendant(of: section, matching: find.text('Shoes')), findsOneWidget);
       await tap(tester, find.byKey(const Key('txMarkAsRefund')));
-      expect(find.text(s.refundPickHeader(euro.format(70))), findsOneWidget, reason: '30 of it is used already');
+      expect(field(tester, const Key('refundPart')), figure(70), reason: '30 of it is used already');
+      expect(find.text(s.refundPartFree(euro.format(70))), findsOneWidget);
       expect(find.text('Shoes'), findsOneWidget, reason: '50 of the shoes is still to come back');
     } finally {
       await unmount(tester);
@@ -317,7 +321,7 @@ void main() {
         reason: 'only the refund record',
       );
       await tap(tester, find.byKey(ValueKey('incomeMarkAsRefund_$payslip')));
-      expect(find.text(s.refundPickHeader(euro.format(50))), findsOneWidget);
+      expect(field(tester, const Key('refundPart')), figure(50));
       await pick(tester, 'Train');
       await tap(tester, find.byKey(const Key('refundPickConfirm')));
       expect(field(tester, ValueKey('refundAmount_$train')), figure(30));
@@ -336,6 +340,61 @@ void main() {
       await tap(tester, find.widgetWithText(FilledButton, s.save));
       expect(find.text(s.offsetEditConflict(euro.format(30))), findsOneWidget);
       expect((await (db.select(db.incomes)..where((i) => i.id.equals(payslip))).getSingle()).amount, 50);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('a salary is income: only the part typed is a refund, and a payslip refund already in Income is pointed to', (tester) async {
+    final salary = (await (db.select(db.categories)..where((c) => c.key.equals('salary'))).getSingle()).id;
+    final pay = await db
+        .into(db.transactions)
+        .insert(
+          TransactionsCompanion.insert(
+            accountId: fineco,
+            operationDate: DateTime(2026, 3, 15),
+            valueDate: DateTime(2026, 3, 15),
+            amount: 3409.11,
+            description: const Value('Payroll'),
+            categoryId: Value(salary),
+          ),
+        );
+    final dentist = await tx(fineco, DateTime(2026, 3, 7), -500, 'Dentist');
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await markAsRefund(tester, 'Payroll');
+      expect(field(tester, const Key('refundPart')), '', reason: 'none of a salary is offered: its refund part is typed');
+      expect(find.text(s.refundPartFree(euro.format(3409.11))), findsOneWidget);
+      expect(find.byKey(const Key('refundPartIncomeHint')), findsOneWidget);
+      await pick(tester, 'Dentist');
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickConfirm'))).onPressed, isNull, reason: 'no refund part yet');
+
+      await tester.enterText(find.byKey(const Key('refundPart')), '3409.12');
+      await settle(tester);
+      expect(find.text(s.refundTooMuch), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickConfirm'))).onPressed, isNull);
+
+      await tester.enterText(find.byKey(const Key('refundPart')), '409.11');
+      await settle(tester);
+      await tap(tester, find.byKey(const Key('refundPickConfirm')));
+      // The dentist cost 500: the refund part, not the salary, is what it gets.
+      expect(field(tester, ValueKey('refundAmount_$dentist')), figure(409.11));
+      expect(find.text(s.refundLeftOf(euro.format(0), euro.format(409.11))), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundLink')));
+      expect([for (final l in await links()) (l.expenseId, l.refundTransactionId, l.amount)], [(dentist, pay, 409.11)]);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('All accounts: a row opens its transaction, with the account it is in', (tester) async {
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await tap(tester, find.text('Train'));
+      final screen = tester.widget<TransactionEditScreen>(find.byType(TransactionEditScreen));
+      expect(screen.transaction!.id, train);
+      expect(screen.account.id, fineco);
+      expect(find.byKey(const Key('txMarkAsRefund')), findsNothing, reason: 'an expense pays nothing back');
     } finally {
       await unmount(tester);
     }

@@ -63,7 +63,7 @@ void main() {
       );
       expect(await offsets.usedOf(RefundSource.transaction(refund)), 50);
       expect(await offsets.refundedOf([a, b, 999]), {a: 30, b: 20});
-      expect(await offsets.amountOf(RefundSource.transaction(refund)), (amount: 50.004, currency: 'EUR'));
+      expect(await offsets.amountOf(RefundSource.transaction(refund)), (amount: 50.004, currency: 'EUR', categoryId: null));
 
       final payslip = await income(409.11);
       final c = await row(-300);

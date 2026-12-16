@@ -938,9 +938,12 @@ class AppStrings {
   String refundForManyLabel(int n) => _it ? 'Rimborso di $n spese' : 'Refund of $n expenses';
   String refundedNetLabel(String net) => _it ? 'Netto: $net' : 'Net: $net';
   String get refundPickTitle => _it ? 'Scegli le spese rimborsate' : 'Pick the expenses refunded';
-  String refundPickHeader(String left) => _it
-      ? 'Rimborso da usare: $left. Tocca le spese che paga, poi conferma.'
-      : 'Refund left to use: $left. Tap the expenses it pays back, then confirm.';
+  String get refundPartLabel => _it ? 'Parte di rimborso' : 'Refund part';
+  String refundPartFree(String left) => _it ? 'Ancora libero: $left' : 'Still free: $left';
+  String get refundPickInstructions => _it ? 'Tocca le spese che paga, poi conferma.' : 'Tap the expenses it pays back, then confirm.';
+  String get refundPartIncomeHint => _it
+      ? "È un'entrata di reddito: indica solo la parte che è un rimborso. Se è già in Entrate come Rimborso (un rimborso in busta paga), collega quel record con 🔗 in Entrate invece di questa entrata, altrimenti il rimborso conterebbe due volte."
+      : 'This is income: say only the part of it that is a refund. If that part is already in Income as a Refund (a payslip refund), link that record with 🔗 in Income instead of this inflow, or the refund would count twice.';
   String refundPickOnly(String currency) => _it
       ? 'Sono elencate le uscite in $currency non ancora rimborsate per intero e che il registro non spiega già (trasferimenti, storni, rettifiche).'
       : 'Listed: the outflows in $currency not refunded in full yet, that the ledger does not explain already (transfers, no-ops, adjustments).';

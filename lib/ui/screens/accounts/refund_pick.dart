@@ -1,17 +1,21 @@
 part of 'account_detail_screen.dart';
 
 /// What picking the expenses a refund pays back starts from: the refund
-/// ([source]), its currency, and what is left of it to use ([left]).
+/// ([source]), its currency, and what is left of it to use ([left]). An
+/// inflow in an income category ([incomeInflow]: a salary) is income but
+/// for the part of it that is a refund: the picker asks for that part
+/// instead of offering all of it.
 class RefundPick {
   final RefundSource source;
   final String currency;
   final double left;
-  const RefundPick({required this.source, required this.currency, required this.left});
+  final bool incomeInflow;
+  const RefundPick({required this.source, required this.currency, required this.left, this.incomeInflow = false});
 }
 
 /// Opens All accounts, with its filters, on the expenses [source] can pay
-/// back, to pick them and say how much of each. Says so instead when
-/// nothing is left of the refund.
+/// back, to say how much of it is a refund, pick them and say how much of
+/// each. Says so instead when nothing is left of the refund.
 Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource source) async {
   final s = ref.read(appStringsProvider);
   final offsets = ref.read(expenseOffsetServiceProvider);
@@ -23,15 +27,29 @@ Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource 
     showInfoSnack(context, s.refundNothingLeft);
     return;
   }
+  final category = refund.categoryId == null ? null : ref.read(categoriesByIdProvider)[refund.categoryId];
   await Navigator.push(
     context,
     MaterialPageRoute(
       builder: (_) => AccountDetailScreen(
         account: buildAllAccountsVirtual(s.allAccounts),
-        refundOf: RefundPick(source: source, currency: refund.currency, left: left),
+        refundOf: RefundPick(source: source, currency: refund.currency, left: left, incomeInflow: category?.type == CategoryType.income),
       ),
     ),
   );
+}
+
+/// The refund part typed in the picker ([text], in [locale]): in cents, and
+/// what is wrong with it (null when nothing is: an empty field is 0 cents).
+({int cents, String? error}) _readRefundPart(String text, {required double left, required String locale, required AppStrings s}) {
+  final read = fmt.readOptionalNumber(text, locale: locale);
+  if (read.invalid) return (cents: 0, error: s.invalidNumber);
+  final value = read.value;
+  if (value == null) return (cents: 0, error: null);
+  final cents = (value * 100).round();
+  if (cents <= 0) return (cents: 0, error: s.invalidNumber);
+  if (cents > (left * 100).round()) return (cents: 0, error: s.refundTooMuch);
+  return (cents: cents, error: null);
 }
 
 extension _AccountDetailRefundPick on _AccountDetailScreenState {
@@ -49,11 +67,24 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     ];
   }
 
-  /// What the refund pays back of each picked expense, asked and linked:
-  /// out of what is left of it now, not when the picking began.
+  /// What the refund part starts at: all that is left of the refund, but
+  /// nothing of an income inflow, whose refund part the user says.
+  String _initialRefundPart() {
+    final pick = widget.refundOf;
+    if (pick == null || pick.incomeInflow) return '';
+    final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
+    return fmt.editableFigure(pick.left, fmt.amountFormat(locale), locale: locale);
+  }
+
+  /// What the refund pays back of each picked expense, asked and linked: out
+  /// of the refund part typed, and of what is left of the refund now, not
+  /// when the picking began.
   Future<void> _confirmRefundPick(List<Transaction> all, OffsetResolution offsets) async {
     final pick = widget.refundOf!;
     final s = ref.read(appStringsProvider);
+    final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
+    final part = _readRefundPart(_refundPartCtrl.text, left: pick.left, locale: locale, s: s);
+    if (part.cents <= 0 || part.error != null) return;
     final service = ref.read(expenseOffsetServiceProvider);
     final picked = [
       for (final t in all)
@@ -62,12 +93,12 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     if (picked.isEmpty) return;
     final refund = await service.amountOf(pick.source);
     if (refund == null || !mounted) return;
-    final left = refund.amount - await service.usedOf(pick.source);
+    final leftNow = ((refund.amount - await service.usedOf(pick.source)) * 100).round();
     if (!mounted) return;
     final amounts = await showDialog<Map<int, double>>(
       context: context,
       builder: (_) => _RefundAllocationDialog(
-        pick: RefundPick(source: pick.source, currency: pick.currency, left: left),
+        pick: RefundPick(source: pick.source, currency: pick.currency, left: (part.cents < leftNow ? part.cents : leftNow) / 100),
         expenses: picked,
         offsets: offsets,
       ),
@@ -86,17 +117,83 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
   }
 }
 
+/// The top of the picker: how much of the inflow or record is a refund
+/// (masked: position size, what is still free of it), what to do, and which
+/// rows are listed. On an income inflow, where a payslip's refund already in
+/// Income belongs.
+class _RefundPickHeader extends StatelessWidget {
+  final RefundPick pick;
+  final TextEditingController part;
+  final String locale;
+  final AppStrings s;
+  const _RefundPickHeader({required this.pick, required this.part, required this.locale, required this.s});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final money = fmt.currencyFormat(locale, currencySymbol(pick.currency));
+    return ListenableBuilder(
+      listenable: part,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 220,
+                child: TextField(
+                  key: const Key('refundPart'),
+                  controller: part,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    labelText: s.refundPartLabel,
+                    errorText: _readRefundPart(part.text, left: pick.left, locale: locale, s: s).error,
+                    helper: PrivacySentence(
+                      s.refundPartFree(privacySlot(0)),
+                      figures: [money.format(pick.left)],
+                      key: const Key('refundPartFree'),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(s.refundPickInstructions, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+          if (pick.incomeInflow) ...[
+            const SizedBox(height: 6),
+            Text(s.refundPartIncomeHint, key: const Key('refundPartIncomeHint'), style: theme.textTheme.bodySmall),
+          ],
+          const SizedBox(height: 4),
+          Text(s.refundPickOnly(pick.currency), style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
 /// The picker's bottom bar: how many expenses are picked, and the button
-/// that goes on to say how much of each the refund pays back.
+/// that goes on to say how much of each the refund pays back — once the
+/// refund part can be used.
 class _RefundPickBar extends StatelessWidget {
   final SelectionController<int> selection;
+  final TextEditingController part;
+  final bool Function() partUsable;
   final VoidCallback onConfirm;
   final AppStrings s;
-  const _RefundPickBar({required this.selection, required this.onConfirm, required this.s});
+  const _RefundPickBar({required this.selection, required this.part, required this.partUsable, required this.onConfirm, required this.s});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: selection,
+    listenable: Listenable.merge([selection, part]),
     builder: (context, _) {
       final count = selection.count;
       return Material(
@@ -113,7 +210,7 @@ class _RefundPickBar extends StatelessWidget {
                 Expanded(child: Text(s.nSelected(count), overflow: TextOverflow.ellipsis)),
                 FilledButton(
                   key: const Key('refundPickConfirm'),
-                  onPressed: count == 0 ? null : onConfirm,
+                  onPressed: count == 0 || !partUsable() ? null : onConfirm,
                   child: Text(s.refundPickConfirm(count)),
                 ),
               ],

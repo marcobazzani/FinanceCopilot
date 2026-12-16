@@ -48,14 +48,15 @@ class ExpenseOffsetService {
     return q.get();
   }
 
-  /// [source]'s whole amount, and its currency; null when it is gone.
-  Future<({double amount, String currency})?> amountOf(RefundSource source) async {
+  /// [source]'s whole amount, its currency and, for an inflow, its category;
+  /// null when it is gone.
+  Future<({double amount, String currency, int? categoryId})?> amountOf(RefundSource source) async {
     if (source.transactionId case final id?) {
       final t = await (_db.select(_db.transactions)..where((t) => t.id.equals(id))).getSingleOrNull();
-      return t == null ? null : (amount: t.amount, currency: t.currency);
+      return t == null ? null : (amount: t.amount, currency: t.currency, categoryId: t.categoryId);
     }
     final i = await (_db.select(_db.incomes)..where((i) => i.id.equals(source.incomeId!))).getSingleOrNull();
-    return i == null ? null : (amount: i.amount, currency: i.currency);
+    return i == null ? null : (amount: i.amount, currency: i.currency, categoryId: null);
   }
 
   /// What [source] already paid back, in its currency.

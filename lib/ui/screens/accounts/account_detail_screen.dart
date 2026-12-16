@@ -50,7 +50,9 @@ part 'refund_pick.dart';
 final _log = getLogger('AccountDetailScreen');
 
 /// Sentinel account id used by the virtual "All accounts" entry. The detail
-/// screen detects this id and switches into a read-only, all-accounts mode.
+/// screen detects this id and switches into the all-accounts mode: none of
+/// an account's own actions (import, add, wipe) and no swipe; a row opens its
+/// transaction with the account it is in.
 const int kAllAccountsId = -1;
 
 /// The rendered ledger (see `_composeEntries`): its rows once searched and
@@ -93,6 +95,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   TransactionFilter _filter = TransactionFilter.none;
   final _selection = SelectionController<int>();
 
+  // Picking: how much of the refund pays the picked expenses back.
+  late final _refundPartCtrl = TextEditingController(text: _initialRefundPart());
+
   // Memoized result of the (pure) entry pipeline. _composeEntries is O(n) over
   // the transactions and runs on every build — and the build runs on every
   // selection change too. On large accounts (10k+ rows) recomputing twice per
@@ -133,6 +138,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _selection.dispose();
+    if (_picking) _refundPartCtrl.dispose();
     super.dispose();
   }
 
@@ -256,23 +262,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           ),
           body: Column(
             children: [
-              // What is left of the refund to use, and which rows are listed.
+              // How much of the refund to use, and which rows are listed.
               if (widget.refundOf case final pick?)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      PrivacySentence(
-                        s.refundPickHeader(privacySlot(0)),
-                        figures: [fmt.currencyFormat(locale, currencySymbol(pick.currency)).format(pick.left)],
-                        key: const Key('refundPickHeader'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(s.refundPickOnly(pick.currency), style: Theme.of(context).textTheme.bodySmall),
-                    ],
-                  ),
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: _RefundPickHeader(pick: pick, part: _refundPartCtrl, locale: locale, s: s),
                 ),
               // Search bar
               Padding(
@@ -551,6 +545,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           bottomNavigationBar: _picking
               ? _RefundPickBar(
                   selection: _selection,
+                  part: _refundPartCtrl,
+                  partUsable: () {
+                    final part = _readRefundPart(_refundPartCtrl.text, left: widget.refundOf!.left, locale: locale, s: s);
+                    return part.cents > 0 && part.error == null;
+                  },
                   s: s,
                   onConfirm: () => _confirmRefundPick(
                     _refundable(txStream.value ?? const <Transaction>[], resolution),

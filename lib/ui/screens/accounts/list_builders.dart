@@ -431,7 +431,7 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
           ],
         ],
       ),
-      onTap: _picking ? () => _selection.toggle(tx.id) : (_isReadOnly ? null : () => _openTransaction(tx)),
+      onTap: _picking ? () => _selection.toggle(tx.id) : () => _openTransaction(tx),
     );
     // Every transaction row is selectable: in the single account to delete or
     // classify it, in All accounts to classify it. Only the single account
@@ -451,14 +451,15 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     );
   }
 
+  /// Opens [tx] with its own account: in All accounts, the account it is in.
   void _openTransaction(Transaction tx) {
+    final accounts = ref.read(accountsProvider).value;
+    final account = _isReadOnly ? accounts?.where((a) => a.id == tx.accountId).firstOrNull : _liveAccount(accounts);
+    if (account == null) return;
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => TransactionEditScreen(
-          transaction: tx,
-          account: _liveAccount(ref.read(accountsProvider).value),
-        ),
+        builder: (_) => TransactionEditScreen(transaction: tx, account: account),
       ),
     );
   }
