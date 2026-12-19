@@ -121,6 +121,11 @@ class WebMarketDataService extends MarketPriceService {
   /// (see [syncPrices]).
   static const _solveRetryAfter = Duration(minutes: 5);
 
+  /// The pauses before a plain request answered with a Cloudflare challenge
+  /// is asked again, one per extra try (see [_fetchDirect]).
+  static const defaultChallengeRetryPauses = [Duration(seconds: 1), Duration(seconds: 2)];
+  final List<Duration> _challengeRetryPauses;
+
   final Dio _dio;
   final Future<String?> Function(Uri)? _pageFetcher;
   final Future<Map<String, dynamic>?> Function(String url, String domainId)? _jsFetchOverride;
@@ -155,13 +160,16 @@ class WebMarketDataService extends MarketPriceService {
   /// [pageFetcher] is a test seam: when non-null, [resolveFromInstrumentUrlString]
   /// uses it instead of the built-in Dio + WebView fetch path.
   /// [solveHeadless] is a test seam for the Cloudflare solve step.
+  /// [challengeRetryPauses]: see [defaultChallengeRetryPauses].
   WebMarketDataService(
     super.db, {
     Dio? dio,
     Future<String?> Function(Uri)? pageFetcher,
     Future<bool> Function()? solveHeadless,
     @visibleForTesting Future<Map<String, dynamic>?> Function(String url, String domainId)? jsFetchOverride,
-  }) : _dio =
+    @visibleForTesting List<Duration> challengeRetryPauses = defaultChallengeRetryPauses,
+  }) : _challengeRetryPauses = challengeRetryPauses,
+       _dio =
            dio ??
            Dio(
              BaseOptions(
@@ -687,31 +695,51 @@ class WebMarketDataService extends MarketPriceService {
   /// Null when the answer is not JSON — a challenge, a refusal, an error, no
   /// connection — and then [_directBlocked]: the rest of the session asks
   /// through the WebView.
+  ///
+  /// A Cloudflare challenge ([isCloudflareChallenge]) is asked again after
+  /// each of [_challengeRetryPauses]: Cloudflare challenges now and then a
+  /// client it lets through the rest of the time (requests from a datacenter
+  /// network most of all), and the same request asked again is answered.
+  /// Every other answer is final: a refusal, an error, a moved endpoint or a
+  /// changed answer is never hidden behind tries.
   Future<Map<String, dynamic>?> _fetchDirect(String url, {required String domainId}) async {
     String? failure;
-    try {
-      final response = await _dio
-          .get<Object?>(
-            url,
-            options: Options(
-              responseType: ResponseType.json,
-              headers: {..._browserHeaders, 'Domain-Id': domainId, 'User-Agent': kProviderClientUserAgent},
-            ),
-          )
-          .timeout(_requestTimeout);
-      final data = response.data;
-      if (data is Map<String, dynamic>) return data;
-      if (data is Map) return Map<String, dynamic>.from(data);
-      failure = 'no JSON answer';
-    } on DioException catch (e) {
-      failure = '${e.response?.statusCode ?? e.type.name}';
-    } catch (e) {
-      failure = '$e';
+    for (var tries = 0; ; tries++) {
+      var challenged = false;
+      try {
+        final response = await _dio
+            .get<Object?>(
+              url,
+              options: Options(
+                responseType: ResponseType.json,
+                headers: {..._browserHeaders, 'Domain-Id': domainId, 'User-Agent': kProviderClientUserAgent},
+              ),
+            )
+            .timeout(_requestTimeout);
+        final data = response.data;
+        if (data is Map<String, dynamic>) return data;
+        if (data is Map) return Map<String, dynamic>.from(data);
+        failure = 'no JSON answer';
+      } on DioException catch (e) {
+        challenged = isCloudflareChallenge(e.response);
+        failure = '${e.response?.statusCode ?? e.type.name}${challenged ? ' (challenge)' : ''}';
+      } catch (e) {
+        failure = '$e';
+      }
+      if (!challenged || tries >= _challengeRetryPauses.length || _disposed) break;
+      _log.info('Direct request: challenged - asking again (${tries + 1} of ${_challengeRetryPauses.length})');
+      await Future<void>.delayed(_challengeRetryPauses[tries]);
     }
     if (!_directBlocked) _log.info('Direct request: $failure - using the WebView for the rest of the session');
     _directBlocked = true;
     return null;
   }
+
+  /// [response] is Cloudflare challenging the client (a 403 it marks
+  /// `cf-mitigated: challenge`), not the provider refusing the request.
+  @visibleForTesting
+  static bool isCloudflareChallenge(Response<Object?>? response) =>
+      response?.statusCode == 403 && response?.headers.value('cf-mitigated') == 'challenge';
 
   @visibleForTesting
   Future<Map<String, dynamic>?> fetchWithDioThenJsForTest(
