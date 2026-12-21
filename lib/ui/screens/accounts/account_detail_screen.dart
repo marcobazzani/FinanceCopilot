@@ -542,17 +542,23 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           ),
           bottomNavigationBar: _picking
               ? _RefundPickBar(
+                  pick: widget.refundOf!,
                   selection: _selection,
                   part: _refundPartCtrl,
-                  partUsable: () {
-                    final part = _readRefundPart(_refundPartCtrl.text, left: widget.refundOf!.left, locale: locale, s: s);
-                    return part.cents > 0 && part.error == null;
-                  },
+                  refundable: () => _refundable(txStream.value ?? const <Transaction>[], resolution),
+                  offsets: resolution?.offsets ?? OffsetResolution.empty,
+                  locale: locale,
                   s: s,
-                  onConfirm: () => _confirmRefundPick(
+                  onLink: (amounts) => _linkRefund(
+                    _refundable(txStream.value ?? const <Transaction>[], resolution),
+                    resolution?.offsets ?? OffsetResolution.empty,
+                    amounts: amounts,
+                  ),
+                  onEditAmounts: () => _linkRefund(
                     _refundable(txStream.value ?? const <Transaction>[], resolution),
                     resolution?.offsets ?? OffsetResolution.empty,
                   ),
+                  onUseOnly: _setRefundPart,
                 )
               : _selection.active
               ? SelectionActionBar<int>(

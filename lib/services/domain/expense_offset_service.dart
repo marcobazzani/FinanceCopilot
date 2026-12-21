@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/domain/expense_offsets.dart';
+import 'package:finance_copilot/services/domain/income_pairing.dart';
 import 'package:finance_copilot/utils/logger.dart';
 
 final _log = getLogger('ExpenseOffsetService');
@@ -46,6 +47,42 @@ class ExpenseOffsetService {
       )
       ..orderBy([(o) => OrderingTerm.asc(o.id)]);
     return q.get();
+  }
+
+  /// What the inflow [transactionId] holds of the Income records (see
+  /// [pairInflowsWithRecords], records of its currency): a payslip's credit
+  /// carrying a refund record gives that record ([refundRecordId], the first
+  /// with something left, else the first), which is the refund to link, so it
+  /// counts once; records that are income only give their day
+  /// ([recordedAsIncome]): all of the inflow is income already, and none of
+  /// it can be a refund as well. Neither, for an inflow no record holds.
+  Future<({int? refundRecordId, DateTime? recordedAsIncome})> recordsHeldBy(int transactionId) async {
+    const none = (refundRecordId: null, recordedAsIncome: null);
+    final t = await (_db.select(_db.transactions)..where((t) => t.id.equals(transactionId))).getSingleOrNull();
+    if (t == null || t.amount <= 0) return none;
+    final from = t.valueDate.subtract(const Duration(days: pairingSlackDays + 1));
+    final to = t.valueDate.add(const Duration(days: pairingSlackDays + 1));
+    final records =
+        await (_db.select(_db.incomes)
+              ..where((i) => i.currency.equals(t.currency) & i.type.isIn([IncomeType.income.name, IncomeType.refund.name]))
+              ..where((i) => i.valueDate.isBetweenValues(from, to)))
+            .get();
+    int cents(double v) => (v * 100).round();
+    final held = pairInflowsWithRecords(
+      [(id: t.id, day: t.valueDate, cents: cents(t.amount))],
+      [for (final r in records) (id: r.id, day: r.valueDate, cents: cents(r.amount))],
+    )[t.id];
+    if (held == null) return none;
+    final byId = {for (final r in records) r.id: r};
+    final refunds = [
+      for (final id in held)
+        if (byId[id]!.type == IncomeType.refund) byId[id]!,
+    ];
+    if (refunds.isEmpty) return (refundRecordId: null, recordedAsIncome: t.valueDate);
+    for (final r in refunds) {
+      if (cents(r.amount - await usedOf(RefundSource.income(r.id))) > 0) return (refundRecordId: r.id, recordedAsIncome: null);
+    }
+    return (refundRecordId: refunds.first.id, recordedAsIncome: null);
   }
 
   /// [source]'s whole amount, its currency and, for an inflow, its category;

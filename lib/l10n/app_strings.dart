@@ -943,24 +943,31 @@ class AppStrings {
   String refundForManyLabel(int n) => _it ? 'Rimborso di $n spese' : 'Refund of $n expenses';
   String refundedNetLabel(String net) => _it ? 'Netto: $net' : 'Net: $net';
   String get refundPickTitle => _it ? 'Scegli le spese rimborsate' : 'Pick the expenses refunded';
-  String get refundPartLabel => _it ? 'Parte di rimborso' : 'Refund part';
+  String get refundPartLabel => _it ? 'Importo del rimborso' : 'Refund amount';
   String refundPartFree(String left) => _it ? 'Ancora libero: $left' : 'Still free: $left';
-  String get refundPickInstructions => _it ? 'Tocca le spese che paga, poi conferma.' : 'Tap the expenses it pays back, then confirm.';
-  String get refundPartIncomeHint => _it
-      ? "È un'entrata di reddito: indica solo la parte che è un rimborso. Se è già in Entrate come Rimborso (un rimborso in busta paga), collega quel record con 🔗 in Entrate invece di questa entrata, altrimenti il rimborso conterebbe due volte."
-      : 'This is income: say only the part of it that is a refund. If that part is already in Income as a Refund (a payslip refund), link that record with 🔗 in Income instead of this inflow, or the refund would count twice.';
-  String refundPickOnly(String currency) => _it
-      ? 'Sono elencate le uscite in $currency non ancora rimborsate per intero che non sono trasferimenti o storni. Una spesa imputata a un evento (una linea di credito) resta sua: il rimborso collegato allora non entra nel cash flow, come lei.'
-      : 'Listed: the outflows in $currency not refunded in full yet that are no transfer or no-op. An expense an event accounts for (a credit line) stays the event\'s: the refund linked to it then stays out of the cash flow, as the expense does.';
-  String refundPickConfirm(int n) =>
-      _it ? (n == 1 ? 'Usa per 1 spesa' : 'Usa per $n spese') : (n == 1 ? 'Use for 1 expense' : 'Use for $n expenses');
   String get refundAllocateTitle => _it ? 'Quanto rimborsa di ogni spesa' : 'How much of each expense it pays back';
   String refundLeftOf(String left, String total) => _it ? 'Rimborso da usare: $left di $total' : 'Refund left to use: $left of $total';
   String refundExpenseLeft(String left) => _it ? 'Da rimborsare: $left' : 'Not refunded yet: $left';
   String get refundTooMuch => _it ? 'Più di quanto resta' : 'More than what is left';
   String refundOverExpenses(String part, String room) => _it
-      ? 'Il rimborso ($part) supera quanto le spese scelte possono ancora ricevere ($room): scegli altre spese o riduci la parte di rimborso.'
-      : 'The refund ($part) is more than the expenses picked can still take ($room): pick more expenses, or lower the refund part.';
+      ? 'Il rimborso ($part) supera le spese scelte ($room): scegli altre spese o usane solo una parte'
+      : 'The refund ($part) is more than the expenses picked ($room): pick more expenses, or use only part of it';
+
+  // The refund picker's bar: what linking would do, or why it cannot.
+  String get refundPickTapHint => _it ? 'Tocca le spese che rimborsa' : 'Tap the expenses it pays back';
+  String get refundPartMissing => _it ? 'Scrivi quanto è il rimborso' : 'Say how much the refund is';
+  String get refundFixAmount => _it ? "Correggi l'importo del rimborso" : 'Fix the refund amount';
+  String refundOnOne(String amount, String expense, String left) =>
+      _it ? '$amount su $expense · restano $left da rimborsare' : '$amount on $expense · $left still to come back';
+  String refundOnOneInFull(String amount, String expense) =>
+      _it ? '$amount su $expense · rimborsata tutta' : '$amount on $expense · paid back in full';
+  String refundOnMany(String amount, int n) => _it ? '$amount su $n spese' : '$amount on $n expenses';
+  String refundUseOnly(String amount) => _it ? 'Usa solo $amount' : 'Use only $amount';
+  String get refundEditAmounts => _it ? 'Modifica importi' : 'Edit amounts';
+  String refundFromPayslip(String day) => _it ? 'Rimborso in busta paga del $day, già in Entrate' : 'Payslip refund of $day, already in Income';
+  String refundSalaryRecorded(String day) => _it
+      ? 'È già tutta in Entrate (record del $day): registra lì la parte di rimborso, come Rimborso'
+      : 'All of it is in Income already (record of $day): record the refund part there, as a Refund';
   String refundLeftToAssign(String left) =>
       _it ? 'Il rimborso va usato tutto: restano $left da assegnare.' : 'All of the refund is to be used: $left left to assign.';
   String beforeRefundsNote(String gross) => _it ? 'prima dei rimborsi: $gross' : 'before refunds: $gross';

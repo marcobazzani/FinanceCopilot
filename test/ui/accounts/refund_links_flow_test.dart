@@ -1,9 +1,11 @@
 // Marking a refund: from an inflow of the ledger, or from a payslip's refund
 // record, All accounts opens on the expenses it can pay back (outflows of its
-// currency that nothing else explains), a tap picks them, a dialog says how
-// much of each. The ledger then shows each expense net of it and the refund
-// the expenses it paid back; the edit screens list the links, unlink them,
-// and refuse an edit the links would no longer fit.
+// currency that nothing else explains), all of the refund to use unless told
+// less; a tap picks them, the bar says what linking does (or why it cannot,
+// with the fix a tap away) and links, Edit amounts says how much of each. The
+// ledger then shows each expense net of it and the refund the expenses it
+// paid back; the edit screens list the links, unlink them, and refuse an edit
+// the links would no longer fit.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -163,20 +165,22 @@ void main() {
       // All of a refund that is no income is offered, and what is still free of it.
       expect(field(tester, const Key('refundPart')), figure(100));
       expect(find.text(s.refundPartFree(euro.format(100))), findsOneWidget);
-      expect(find.byKey(const Key('refundPartIncomeHint')), findsNothing);
-      expect(find.text(s.refundPickOnly('EUR')), findsOneWidget);
+      expect(find.byKey(const Key('refundFromPayslip')), findsNothing, reason: 'no payslip: the inflow is the refund');
       for (final listed in ['Shoes', 'Groceries', 'Train']) {
         expect(find.text(listed), findsOneWidget, reason: listed);
       }
       for (final left in ['NY lunch', 'To Revolut', 'From Fineco', 'Voided', 'Shoes returned']) {
         expect(find.text(left), findsNothing, reason: '$left: another currency, a transfer leg, cancelled, or the refund itself');
       }
-      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickConfirm'))).onPressed, isNull, reason: 'nothing picked yet');
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickLink'))).onPressed, isNull, reason: 'nothing picked yet');
+      expect(find.text(s.refundPickTapHint), findsOneWidget);
 
       await pick(tester, 'Groceries');
       await pick(tester, 'Shoes');
-      expect(find.text(s.refundPickConfirm(2)), findsOneWidget);
-      await tap(tester, find.byKey(const Key('refundPickConfirm')));
+      expect(find.text(s.refundOnMany(euro.format(100), 2)), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickLink'))).onPressed, isNotNull, reason: 'all of it fits');
+      // How much of each, said expense by expense.
+      await tap(tester, find.byKey(const Key('refundEditAmounts')));
 
       // Oldest first, each for what is left of it while the refund lasts.
       expect(find.text(s.refundAllocateTitle), findsOneWidget);
@@ -331,18 +335,14 @@ void main() {
       await tap(tester, find.byKey(ValueKey('incomeMarkAsRefund_$payslip')));
       expect(field(tester, const Key('refundPart')), figure(50));
       await pick(tester, 'Train');
-      await tap(tester, find.byKey(const Key('refundPickConfirm')));
-      // The record is 50, the train cost 30: the refund is more than the expense, nothing links.
-      expect(field(tester, ValueKey('refundAmount_$train')), figure(30));
+      // The record is 50, the train cost 30: the refund is more than the expense, nothing links — the bar says so.
       expect(find.text(s.refundOverExpenses(euro.format(50), euro.format(30))), findsOneWidget);
-      expect(tester.widget<FilledButton>(find.byKey(const Key('refundLink'))).onPressed, isNull);
-      await tap(tester, find.widgetWithText(TextButton, s.cancel));
-      // Only 30 of the record pays the train back: said in the refund part, it links.
-      await tester.enterText(find.byKey(const Key('refundPart')), '30');
-      await settle(tester);
-      await tap(tester, find.byKey(const Key('refundPickConfirm')));
-      expect(find.byKey(const Key('refundShortfall')), findsNothing);
-      await tap(tester, find.byKey(const Key('refundLink')));
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickLink'))).onPressed, isNull);
+      // Only 30 of the record pays the train back: one tap says so, and it links.
+      await tap(tester, find.byKey(const Key('refundUseOnly')));
+      expect(field(tester, const Key('refundPart')), figure(30));
+      expect(find.text(s.refundOnOneInFull(euro.format(30), 'Train')), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundPickLink')));
       expect([for (final l in await links()) (l.expenseId, l.incomeId, l.amount)], [(train, payslip, 30.0)]);
       expect(find.text(s.refundLinkedSnack(1)), findsOneWidget);
       expect(find.textContaining(s.refundUsedFor(1)), findsOneWidget);
@@ -362,43 +362,100 @@ void main() {
     }
   });
 
-  testWidgets('a salary is income: only the part typed is a refund, and a payslip refund already in Income is pointed to', (tester) async {
+  Future<int> payroll(DateTime day, double amount) async {
     final salary = (await (db.select(db.categories)..where((c) => c.key.equals('salary'))).getSingle()).id;
-    final pay = await db
+    return db
         .into(db.transactions)
         .insert(
           TransactionsCompanion.insert(
             accountId: fineco,
-            operationDate: DateTime(2026, 3, 15),
-            valueDate: DateTime(2026, 3, 15),
-            amount: 3409.11,
+            operationDate: day,
+            valueDate: day,
+            amount: amount,
             description: const Value('Payroll'),
             categoryId: Value(salary),
           ),
         );
+  }
+
+  testWidgets('a salary no record holds is offered like any inflow: all of it, or the part said', (tester) async {
+    final pay = await payroll(DateTime(2026, 3, 15), 3409.11);
     final dentist = await tx(fineco, DateTime(2026, 3, 7), -500, 'Dentist');
     await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
     try {
       await markAsRefund(tester, 'Payroll');
-      expect(field(tester, const Key('refundPart')), '', reason: 'none of a salary is offered: its refund part is typed');
-      expect(find.text(s.refundPartFree(euro.format(3409.11))), findsOneWidget);
-      expect(find.byKey(const Key('refundPartIncomeHint')), findsOneWidget);
+      expect(field(tester, const Key('refundPart')), figure(3409.11), reason: 'all of it, whatever its category');
       await pick(tester, 'Dentist');
-      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickConfirm'))).onPressed, isNull, reason: 'no refund part yet');
+      expect(find.text(s.refundOverExpenses(euro.format(3409.11), euro.format(500))), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickLink'))).onPressed, isNull);
 
       await tester.enterText(find.byKey(const Key('refundPart')), '3409.12');
       await settle(tester);
-      expect(find.text(s.refundTooMuch), findsOneWidget);
-      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickConfirm'))).onPressed, isNull);
+      expect(find.text(s.refundTooMuch), findsOneWidget, reason: 'the field says what is wrong');
+      expect(find.text(s.refundFixAmount), findsOneWidget, reason: 'the bar, where to look');
+      await tester.enterText(find.byKey(const Key('refundPart')), '');
+      await settle(tester);
+      expect(find.text(s.refundPartMissing), findsOneWidget);
 
+      // The part of it that is a refund, said: it goes to the dentist, the rest of the dentist still to come back.
       await tester.enterText(find.byKey(const Key('refundPart')), '409.11');
       await settle(tester);
-      await tap(tester, find.byKey(const Key('refundPickConfirm')));
-      // The dentist cost 500: the refund part, not the salary, is what it gets.
-      expect(field(tester, ValueKey('refundAmount_$dentist')), figure(409.11));
-      expect(find.text(s.refundLeftOf(euro.format(0), euro.format(409.11))), findsOneWidget);
-      await tap(tester, find.byKey(const Key('refundLink')));
+      expect(find.text(s.refundOnOne(euro.format(409.11), 'Dentist', euro.format(90.89))), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundPickLink')));
       expect([for (final l in await links()) (l.expenseId, l.refundTransactionId, l.amount)], [(dentist, pay, 409.11)]);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("a salary carrying a payslip's refund record is that record: the link goes to it, the refund counts once", (tester) async {
+    await payroll(DateTime(2026, 3, 15), 3409.11);
+    await IncomeService(db).create(date: DateTime(2026, 3, 15), amount: 3000, currency: 'EUR');
+    final record = await IncomeService(db).create(date: DateTime(2026, 3, 15), amount: 409.11, type: IncomeType.refund, currency: 'EUR');
+    final dentist = await tx(fineco, DateTime(2026, 3, 7), -500, 'Dentist');
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await markAsRefund(tester, 'Payroll');
+      expect(find.text(s.refundFromPayslip(fmt.shortDateFormat('en_US').format(DateTime(2026, 3, 15)))), findsOneWidget);
+      expect(field(tester, const Key('refundPart')), figure(409.11), reason: 'the refund the payslip holds, not the salary');
+      await pick(tester, 'Dentist');
+      await tap(tester, find.byKey(const Key('refundPickLink')));
+      expect([for (final l in await links()) (l.expenseId, l.refundTransactionId, l.incomeId, l.amount)], [(dentist, null, record, 409.11)]);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('a salary its records hold as income is no refund as well: the bar says where its refund part belongs', (tester) async {
+    await payroll(DateTime(2026, 3, 15), 3000);
+    await IncomeService(db).create(date: DateTime(2026, 3, 15), amount: 3000, currency: 'EUR');
+    await tx(fineco, DateTime(2026, 3, 7), -500, 'Dentist');
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await markAsRefund(tester, 'Payroll');
+      await pick(tester, 'Dentist');
+      expect(find.text(s.refundSalaryRecorded(fmt.shortDateFormat('en_US').format(DateTime(2026, 3, 15)))), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundPickLink'))).onPressed, isNull);
+      expect(tester.widget<TextButton>(find.byKey(const Key('refundEditAmounts'))).onPressed, isNull);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("privacy: the bar masks what the refund gives, the expense's name stays readable", (tester) async {
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')), isPrivate: true);
+    try {
+      await markAsRefund(tester, 'Shoes returned');
+      await tester.enterText(find.byKey(const Key('refundPart')), '20');
+      await settle(tester);
+      await pick(tester, 'Train');
+      final bar = find.byKey(const Key('refundPickSummary'));
+      final amount = find.descendant(of: bar, matching: find.text(euro.format(20)));
+      expect(amount, findsOneWidget);
+      expect(masked(amount), isTrue);
+      final name = find.descendant(of: bar, matching: find.textContaining('Train', findRichText: true));
+      expect(name, findsWidgets);
+      expect(masked(name.first), isFalse);
     } finally {
       await unmount(tester);
     }
@@ -437,8 +494,8 @@ void main() {
       await tester.enterText(find.byKey(const Key('refundPart')), '20');
       await settle(tester);
       await pick(tester, 'Train');
-      await tap(tester, find.byKey(const Key('refundPickConfirm')));
-      await tap(tester, find.byKey(const Key('refundLink')));
+      expect(find.text(s.refundOnOne(euro.format(20), 'Train', euro.format(10))), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundPickLink')));
       expect([for (final l in await links()) (l.expenseId, l.amount)], [(train, 20.0)]);
       await settle(tester);
 

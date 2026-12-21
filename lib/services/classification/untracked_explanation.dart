@@ -3,6 +3,7 @@ import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/classification/cash_flow_explanation.dart' show ExplainRecord;
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
 import 'package:finance_copilot/services/domain/expense_offsets.dart';
+import 'package:finance_copilot/services/domain/income_pairing.dart';
 
 /// What the untracked income or expenses of a period are made of. The
 /// period's Expenses are its income less what its balances saved; its ledger
@@ -77,10 +78,6 @@ class UntrackedLine {
 /// what the record holds, the money that came in with it; [refund] when it is
 /// a refund record.
 typedef PairingRecord = ({ExplainRecord record, double full, bool refund});
-
-/// Days apart a record and its money in can be and still pair, when no row
-/// of the record's own day has its amount.
-const _pairingSlackDays = 5;
 
 /// The parts of [gap] — the Sankey's untracked figure of [months], positive
 /// as untracked income, negative as untracked expenses — the ledger names.
@@ -228,55 +225,14 @@ List<UntrackedLine> explainUntracked({
     );
   }
 
-  // Records and money in, paired: a record of the same day and amount; then
-  // several records of the day adding up to one credit; then a record of the
-  // same amount a few days apart.
-  inflows.sort((a, b) => a.id.compareTo(b.id));
-  open.sort((a, b) => a.record.id.compareTo(b.record.id));
-  final paired = <int>{};
-  final used = <int>{};
-  bool sameDay(DateTime a, DateTime b) => dayOf(a) == dayOf(b);
+  // Records and money in, paired (see [pairInflowsWithRecords]).
+  final paired = pairInflowsWithRecords(
+    [for (final t in inflows) (id: t.id, day: t.valueDate, cents: cents(baseOf[t.id]!))],
+    [for (final r in open) (id: r.record.id, day: r.record.date, cents: cents(r.full))],
+  );
+  final used = {for (final ids in paired.values) ...ids};
   for (final t in inflows) {
-    for (final r in open) {
-      if (used.contains(r.record.id) || !sameDay(r.record.date, t.valueDate) || cents(r.full) != cents(baseOf[t.id]!)) continue;
-      used.add(r.record.id);
-      paired.add(t.id);
-      break;
-    }
-  }
-  for (final t in inflows) {
-    if (paired.contains(t.id)) continue;
-    final ofDay = [
-      for (final r in open)
-        if (!used.contains(r.record.id) && sameDay(r.record.date, t.valueDate)) r,
-    ];
-    if (ofDay.length < 2 || ofDay.length > 10) continue;
-    for (var mask = 1; mask < 1 << ofDay.length; mask++) {
-      if (mask & (mask - 1) == 0) continue;
-      var sum = 0;
-      for (var i = 0; i < ofDay.length; i++) {
-        if (mask & (1 << i) != 0) sum += cents(ofDay[i].full);
-      }
-      if (sum != cents(baseOf[t.id]!)) continue;
-      for (var i = 0; i < ofDay.length; i++) {
-        if (mask & (1 << i) != 0) used.add(ofDay[i].record.id);
-      }
-      paired.add(t.id);
-      break;
-    }
-  }
-  for (final t in inflows) {
-    if (paired.contains(t.id)) continue;
-    for (final r in open) {
-      if (used.contains(r.record.id) || cents(r.full) != cents(baseOf[t.id]!)) continue;
-      if (dayOf(r.record.date).difference(dayOf(t.valueDate)).inDays.abs() > _pairingSlackDays) continue;
-      used.add(r.record.id);
-      paired.add(t.id);
-      break;
-    }
-  }
-  for (final t in inflows) {
-    if (paired.contains(t.id)) continue;
+    if (paired.containsKey(t.id)) continue;
     add(t.categoryId == null ? UntrackedPart.uncategorizedInflows : UntrackedPart.incomeWithoutRecord, baseOf[t.id]!, id: t.id);
   }
   for (final r in open) {

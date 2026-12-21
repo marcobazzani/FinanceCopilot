@@ -1,45 +1,57 @@
 part of 'account_detail_screen.dart';
 
 /// What picking the expenses a refund pays back starts from: the refund
-/// ([source]), its currency, and what is left of it to use ([left]). An
-/// inflow in an income category ([incomeInflow]: a salary) is income but
-/// for the part of it that is a refund: the picker asks for that part
-/// instead of offering all of it.
+/// ([source]), its currency, and what is left of it to use ([left]). An inflow
+/// that is a payslip's credit carrying a refund record in Income is that
+/// record ([payslipDay]: its day), so the refund counts once; an inflow its
+/// Income records already hold as income ([recordedAsIncome]: their day) can
+/// be no refund as well.
 class RefundPick {
   final RefundSource source;
   final String currency;
   final double left;
-  final bool incomeInflow;
-  const RefundPick({required this.source, required this.currency, required this.left, this.incomeInflow = false});
+  final DateTime? payslipDay;
+  final DateTime? recordedAsIncome;
+  const RefundPick({required this.source, required this.currency, required this.left, this.payslipDay, this.recordedAsIncome});
 }
 
 /// Opens All accounts, with its filters, on the expenses [source] can pay
-/// back, to say how much of it is a refund, pick them and say how much of
-/// each. Says so instead when nothing is left of the refund.
+/// back, to pick them; the refund is all of what is left of it, unless told
+/// less. An inflow carrying a payslip's refund record is that record. Says so
+/// instead when nothing is left of the refund.
 Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource source) async {
   final s = ref.read(appStringsProvider);
   final offsets = ref.read(expenseOffsetServiceProvider);
-  final refund = await offsets.amountOf(source);
+  var src = source;
+  DateTime? payslipDay, recordedAsIncome;
+  if (source.transactionId case final id?) {
+    final held = await offsets.recordsHeldBy(id);
+    if (held.refundRecordId case final record?) {
+      src = RefundSource.income(record);
+      payslipDay = (await ref.read(incomeServiceProvider).getById(record)).valueDate;
+    }
+    recordedAsIncome = held.recordedAsIncome;
+  }
+  final refund = await offsets.amountOf(src);
   if (refund == null) return;
-  final left = refund.amount - await offsets.usedOf(source);
+  final left = refund.amount - await offsets.usedOf(src);
   if (!context.mounted) return;
   if ((left * 100).round() <= 0) {
     showInfoSnack(context, s.refundNothingLeft);
     return;
   }
-  final category = refund.categoryId == null ? null : ref.read(categoriesByIdProvider)[refund.categoryId];
   await Navigator.push(
     context,
     MaterialPageRoute(
       builder: (_) => AccountDetailScreen(
         account: buildAllAccountsVirtual(s.allAccounts),
-        refundOf: RefundPick(source: source, currency: refund.currency, left: left, incomeInflow: category?.type == CategoryType.income),
+        refundOf: RefundPick(source: src, currency: refund.currency, left: left, payslipDay: payslipDay, recordedAsIncome: recordedAsIncome),
       ),
     ),
   );
 }
 
-/// The refund part typed in the picker ([text], in [locale]): in cents, and
+/// The refund amount typed in the picker ([text], in [locale]): in cents, and
 /// what is wrong with it (null when nothing is: an empty field is 0 cents).
 ({int cents, String? error}) _readRefundPart(String text, {required double left, required String locale, required AppStrings s}) {
   final read = fmt.readOptionalNumber(text, locale: locale);
@@ -50,6 +62,19 @@ Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource 
   if (cents <= 0) return (cents: 0, error: s.invalidNumber);
   if (cents > (left * 100).round()) return (cents: 0, error: s.refundTooMuch);
   return (cents: cents, error: null);
+}
+
+/// What the refund gives each of [picked], in cents: oldest first, each what
+/// is left of it to come back ([leftOf]), while the [refund] lasts.
+Map<int, int> _allocateRefund(List<Transaction> picked, int refund, int Function(Transaction) leftOf) {
+  var rest = refund;
+  final out = <int, int>{};
+  for (final t in [...picked]..sort((a, b) => a.valueDate.compareTo(b.valueDate))) {
+    final take = leftOf(t) < rest ? leftOf(t) : rest;
+    if (take > 0) out[t.id] = take;
+    rest -= take;
+  }
+  return out;
 }
 
 extension _AccountDetailRefundPick on _AccountDetailScreenState {
@@ -67,19 +92,25 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     ];
   }
 
-  /// What the refund part starts at: all that is left of the refund, but
-  /// nothing of an income inflow, whose refund part the user says.
+  /// What the refund amount starts at: all that is left of the refund.
   String _initialRefundPart() {
     final pick = widget.refundOf;
-    if (pick == null || pick.incomeInflow) return '';
+    if (pick == null) return '';
     final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
     return fmt.editableFigure(pick.left, fmt.amountFormat(locale), locale: locale);
   }
 
-  /// What the refund pays back of each picked expense, asked and linked: out
-  /// of the refund part typed, and of what is left of the refund now, not
-  /// when the picking began.
-  Future<void> _confirmRefundPick(List<Transaction> all, OffsetResolution offsets) async {
+  /// The refund amount set to [cents], as the bar offers it.
+  void _setRefundPart(int cents) {
+    final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
+    _refundPartCtrl.text = fmt.editableFigure(cents / 100, fmt.amountFormat(locale), locale: locale);
+  }
+
+  /// Links the refund to the picked expenses: for [amounts] (expense id →
+  /// cents), or — with none — for amounts said expense by expense in the
+  /// allocation dialog. Out of the refund amount typed and of what is left
+  /// of the refund now, not when the picking began.
+  Future<void> _linkRefund(List<Transaction> all, OffsetResolution offsets, {Map<int, int>? amounts}) async {
     final pick = widget.refundOf!;
     final s = ref.read(appStringsProvider);
     final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
@@ -95,32 +126,36 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     if (refund == null || !mounted) return;
     final leftNow = ((refund.amount - await service.usedOf(pick.source)) * 100).round();
     if (!mounted) return;
-    final amounts = await showDialog<Map<int, double>>(
-      context: context,
-      builder: (_) => _RefundAllocationDialog(
-        pick: RefundPick(source: pick.source, currency: pick.currency, left: (part.cents < leftNow ? part.cents : leftNow) / 100),
-        expenses: picked,
-        offsets: offsets,
-      ),
-    );
-    if (amounts == null || amounts.isEmpty || !mounted) return;
+    final Map<int, double>? linked;
+    if (amounts != null) {
+      linked = {for (final e in amounts.entries) e.key: e.value / 100};
+    } else {
+      linked = await showDialog<Map<int, double>>(
+        context: context,
+        builder: (_) => _RefundAllocationDialog(
+          pick: RefundPick(source: pick.source, currency: pick.currency, left: (part.cents < leftNow ? part.cents : leftNow) / 100),
+          expenses: picked,
+          offsets: offsets,
+        ),
+      );
+    }
+    if (linked == null || linked.isEmpty || !mounted) return;
     try {
-      await service.link(pick.source, amounts);
+      await service.link(pick.source, linked);
     } on ArgumentError catch (e) {
       _log.warning('refund link refused: $e');
       if (mounted) showInfoSnack(context, s.refundLinkRefused);
       return;
     }
     if (!mounted) return;
-    showInfoSnack(context, s.refundLinkedSnack(amounts.length));
+    showInfoSnack(context, s.refundLinkedSnack(linked.length));
     Navigator.pop(context);
   }
 }
 
-/// The top of the picker: how much of the inflow or record is a refund
-/// (masked: position size, what is still free of it), what to do, and which
-/// rows are listed. On an income inflow, where a payslip's refund already in
-/// Income belongs.
+/// The top of the picker: the refund amount, all of what is left of the
+/// refund unless told less (masked: position size, what is still free of
+/// it); a payslip's refund says it is that record.
 class _RefundPickHeader extends StatelessWidget {
   final RefundPick pick;
   final TextEditingController part;
@@ -134,85 +169,148 @@ class _RefundPickHeader extends StatelessWidget {
     final money = fmt.currencyFormat(locale, currencySymbol(pick.currency));
     return ListenableBuilder(
       listenable: part,
-      builder: (context, _) => Column(
+      builder: (context, _) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 220,
-                child: TextField(
-                  key: const Key('refundPart'),
-                  controller: part,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: const OutlineInputBorder(),
-                    labelText: s.refundPartLabel,
-                    errorText: _readRefundPart(part.text, left: pick.left, locale: locale, s: s).error,
-                    helper: PrivacySentence(
-                      s.refundPartFree(privacySlot(0)),
-                      figures: [money.format(pick.left)],
-                      key: const Key('refundPartFree'),
-                    ),
-                  ),
-                ),
+          SizedBox(
+            width: 220,
+            child: TextField(
+              key: const Key('refundPart'),
+              controller: part,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                isDense: true,
+                border: const OutlineInputBorder(),
+                labelText: s.refundPartLabel,
+                errorText: _readRefundPart(part.text, left: pick.left, locale: locale, s: s).error,
+                helper: PrivacySentence(s.refundPartFree(privacySlot(0)), figures: [money.format(pick.left)], key: const Key('refundPartFree')),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(s.refundPickInstructions, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                ),
-              ),
-            ],
+            ),
           ),
-          if (pick.incomeInflow) ...[
-            const SizedBox(height: 6),
-            Text(s.refundPartIncomeHint, key: const Key('refundPartIncomeHint'), style: theme.textTheme.bodySmall),
+          if (pick.payslipDay case final day?) ...[
+            const SizedBox(width: 12),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  s.refundFromPayslip(fmt.shortDateFormat(locale).format(day)),
+                  key: const Key('refundFromPayslip'),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+            ),
           ],
-          const SizedBox(height: 4),
-          Text(s.refundPickOnly(pick.currency), style: theme.textTheme.bodySmall),
         ],
       ),
     );
   }
 }
 
-/// The picker's bottom bar: how many expenses are picked, and the button
-/// that goes on to say how much of each the refund pays back — once the
-/// refund part can be used.
+/// The picker's bottom bar: what linking would do with the expenses picked,
+/// and Link. The refund goes to them oldest first, each for what is left of
+/// it to come back, and all of it is to be used: when it cannot be, the bar
+/// says why, with the fix a tap away (Use only what the expenses can take).
+/// Edit amounts says how much of each instead. Amounts are position size:
+/// masked.
 class _RefundPickBar extends StatelessWidget {
+  final RefundPick pick;
   final SelectionController<int> selection;
   final TextEditingController part;
-  final bool Function() partUsable;
-  final VoidCallback onConfirm;
+  final List<Transaction> Function() refundable;
+  final OffsetResolution offsets;
+  final String locale;
   final AppStrings s;
-  const _RefundPickBar({required this.selection, required this.part, required this.partUsable, required this.onConfirm, required this.s});
+  final void Function(Map<int, int> amounts) onLink;
+  final VoidCallback onEditAmounts;
+  final void Function(int cents) onUseOnly;
+  const _RefundPickBar({
+    required this.pick,
+    required this.selection,
+    required this.part,
+    required this.refundable,
+    required this.offsets,
+    required this.locale,
+    required this.s,
+    required this.onLink,
+    required this.onEditAmounts,
+    required this.onUseOnly,
+  });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([selection, part]),
     builder: (context, _) {
-      final count = selection.count;
+      final theme = Theme.of(context);
+      final money = fmt.currencyFormat(locale, currencySymbol(pick.currency));
+      String m(int cents) => money.format(cents / 100);
+      final picked = [
+        for (final t in refundable())
+          if (selection.contains(t.id)) t,
+      ];
+      int leftOf(Transaction t) => (-offsets.netOf(t) * 100).round();
+      final read = _readRefundPart(part.text, left: pick.left, locale: locale, s: s);
+      final room = picked.fold<int>(0, (a, t) => a + leftOf(t));
+      final amounts = _allocateRefund(picked, read.cents, leftOf);
+
+      // What linking would do, or why it cannot.
+      final ({String template, List<String> figures, bool error})? say;
+      var canLink = false;
+      int? useOnly;
+      if (pick.recordedAsIncome case final day?) {
+        say = (template: s.refundSalaryRecorded(fmt.shortDateFormat(locale).format(day)), figures: const [], error: true);
+      } else if (picked.isEmpty) {
+        say = (template: s.refundPickTapHint, figures: const [], error: false);
+      } else if (read.error != null || read.cents <= 0) {
+        // The field says what is wrong with it; the bar, where to look.
+        say = (template: read.error != null ? s.refundFixAmount : s.refundPartMissing, figures: const [], error: true);
+      } else if (room < read.cents) {
+        say = (template: s.refundOverExpenses(privacySlot(0), privacySlot(1)), figures: [m(read.cents), m(room)], error: true);
+        useOnly = room;
+      } else {
+        canLink = true;
+        final one = picked.length == 1 ? picked.single : null;
+        if (one == null) {
+          say = (template: s.refundOnMany(privacySlot(0), picked.length), figures: [m(read.cents)], error: false);
+        } else {
+          final after = leftOf(one) - read.cents;
+          final name = one.description.isNotEmpty ? one.description : s.noDescription;
+          say = after <= 0
+              ? (template: s.refundOnOneInFull(privacySlot(0), name), figures: [m(read.cents)], error: false)
+              : (template: s.refundOnOne(privacySlot(0), name, privacySlot(1)), figures: [m(read.cents), m(after)], error: false);
+        }
+      }
       return Material(
         elevation: 8,
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        color: theme.colorScheme.surfaceContainerHighest,
         child: SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
               children: [
-                IconButton(icon: const Icon(Icons.close), tooltip: s.cancel, onPressed: count == 0 ? null : selection.clear),
+                IconButton(icon: const Icon(Icons.close), tooltip: s.cancel, onPressed: picked.isEmpty ? null : selection.clear),
                 const SizedBox(width: 4),
-                Expanded(child: Text(s.nSelected(count), overflow: TextOverflow.ellipsis)),
-                FilledButton(
-                  key: const Key('refundPickConfirm'),
-                  onPressed: count == 0 || !partUsable() ? null : onConfirm,
-                  child: Text(s.refundPickConfirm(count)),
+                Expanded(
+                  child: PrivacySentence(
+                    say.template,
+                    figures: say.figures,
+                    key: const Key('refundPickSummary'),
+                    style: theme.textTheme.bodyMedium?.copyWith(color: say.error ? theme.colorScheme.error : null),
+                  ),
                 ),
+                if (useOnly case final cents? when cents > 0)
+                  TextButton(
+                    key: const Key('refundUseOnly'),
+                    onPressed: () => onUseOnly(cents),
+                    child: PrivacySentence(s.refundUseOnly(privacySlot(0)), figures: [m(cents)]),
+                  ),
+                TextButton(
+                  key: const Key('refundEditAmounts'),
+                  onPressed: picked.isEmpty || pick.recordedAsIncome != null || read.cents <= 0 || read.error != null ? null : onEditAmounts,
+                  child: Text(s.refundEditAmounts),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(key: const Key('refundPickLink'), onPressed: canLink ? () => onLink(amounts) : null, child: Text(s.refundLink)),
               ],
             ),
           ),
