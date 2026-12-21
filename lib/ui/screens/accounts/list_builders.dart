@@ -201,10 +201,6 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
         : paidBack.length == 1
         ? s.refundForLabel(paidBack.single.description.isNotEmpty ? paidBack.single.description : s.noDescription)
         : s.refundForManyLabel(paidBack.length);
-    // An expense a refund pays back is neither an adjustment nor spread: the
-    // link explains it, an event would never attach to it (see
-    // resolveLedger). With nothing left in its menu, it has none.
-    final hasMenu = !_picking && (isPositive || !offsets.linkedTransactionIds.contains(tx.id));
     Widget badge(Widget child, {Key? key}) => Container(
       key: key,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -366,7 +362,7 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
               decoration: isCancelled ? TextDecoration.lineThrough : null,
             ),
           ),
-          if (hasMenu) ...[
+          if (!_picking) ...[
             const SizedBox(width: 4),
             PopupMenuButton<String>(
               iconSize: 18,

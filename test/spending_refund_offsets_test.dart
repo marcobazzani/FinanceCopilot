@@ -50,10 +50,11 @@ void main() {
     Map<int, Income> incomes = const {},
     RateLookup? rate,
     DateTime? through,
+    AdjustmentInputs adjustments = _noAdjustments,
   }) {
     final ledger = resolveLedger(
       transactions: txs,
-      adjustments: _noAdjustments,
+      adjustments: adjustments,
       offsets: OffsetInputs(links: links, incomes: incomes),
     );
     return aggregateSpendingByCategory(
@@ -65,6 +66,11 @@ void main() {
       through: through,
       excludedIds: ledger.roles.keys.toSet(),
       offsets: ledger.offsets,
+      // As the dashboard passes them: the rows an event accounts for.
+      accountedElsewhere: {
+        for (final e in ledger.roles.entries)
+          if (e.value == LedgerRole.adjustment) e.key,
+      },
     );
   }
 
@@ -149,6 +155,49 @@ void main() {
     expect(d.period(2025, 12).refundedInOtherPeriods, 300);
     expect(d.period(2026, 1).refundsForOtherPeriods, 300);
     expect(d.period(2026, 1).refundsForOtherPeriodsIds, isEmpty);
+  });
+
+  test('a refund of an expense a credit line finances is outside the cash flow, as the expense is', () async {
+    // December: 2626.73 paid with a credit line; half of it paid back by a
+    // brother in January, the refund categorized as one.
+    final creditLine = ExtraordinaryEvent(
+      id: 5,
+      name: 'Credit line',
+      direction: EventDirection.inflow,
+      treatment: EventTreatment.instant,
+      totalAmount: 200000,
+      currency: 'EUR',
+      eventDate: DateTime(2025, 7, 8),
+      isEphemeral: true,
+      isActive: true,
+      createdAt: dec,
+      updatedAt: dec,
+    );
+    final d = await spend(
+      [_tx(1, -2626.73, dec, categoryId: shopping), _tx(2, 1313.37, jan, categoryId: refunds), _tx(3, -100, dec, categoryId: shopping)],
+      [_link(10, 1, 1313.37, refund: 2)],
+      adjustments: AdjustmentInputs(
+        events: [creditLine],
+        entriesByEvent: {
+          5: [
+            ExtraordinaryEventEntry(
+              id: 1,
+              eventId: 5,
+              date: dec,
+              amount: 2626.73,
+              entryKind: EventEntryKind.manual,
+              description: '',
+              createdAt: dec,
+            ),
+          ],
+        },
+        reimbursementsByEvent: const {},
+      ),
+    );
+    expect(d.period(2025, 12).amount(shopping), 100, reason: 'the financed expense is no spending');
+    expect(d.period(2025, 12).refundedInOtherPeriods, 0, reason: 'nothing of it left this period through the cash flow');
+    expect(d.period(2026, 1).refunds, 0, reason: 'the refund was used for it');
+    expect(d.period(2026, 1).refundsForOtherPeriods, 0);
   });
 
   test('as of a day: a side past it is in no period yet', () async {

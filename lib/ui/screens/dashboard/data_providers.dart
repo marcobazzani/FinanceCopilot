@@ -986,7 +986,12 @@ final _spendingByCategoryProvider = FutureProvider<SpendingByCategoryData>((ref)
     // The ledger's "Saving for X" rows: what the spread saving plans set
     // aside, which the yearly savings already went down by.
     savingItems: resolveSavingItems(transactions: txs, adjustments: adjustments, offsets: offsetInputs),
-    // Each expense net of the refunds linked to it.
+    // Each expense net of the refunds linked to it; a refund of one an event
+    // accounts for (a credit line's drawdown) is outside the cash flow.
     offsets: ledger.offsets,
+    accountedElsewhere: {
+      for (final e in ledger.roles.entries)
+        if (e.value == LedgerRole.adjustment) e.key,
+    },
   );
 });

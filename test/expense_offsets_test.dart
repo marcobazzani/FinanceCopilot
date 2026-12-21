@@ -172,32 +172,107 @@ void main() {
       expect(ledger.offsets.netOf(expense), -50);
     });
 
-    test('a row a link names is no adjustment: the event entry of its day and amount is left to the rows nothing explains', () {
-      final event = ExtraordinaryEvent(
+    test("an expense paid back in part can still be a credit line's drawdown; a refund a link uses is no event's", () {
+      // A credit line (an ephemeral inflow event) financed the 70; a brother
+      // paid half of it back. Another event's reimbursement of 35 on the
+      // refund's day would match the refund itself, but the link uses it.
+      final creditLine = ExtraordinaryEvent(
         id: 5,
-        name: 'Car repair',
-        direction: EventDirection.outflow,
+        name: 'Credit line',
+        direction: EventDirection.inflow,
         treatment: EventTreatment.instant,
-        totalAmount: 500,
+        totalAmount: 10000,
         currency: 'EUR',
         eventDate: DateTime(2026, 1, 1),
+        isEphemeral: true,
+        isActive: true,
+        createdAt: jan,
+        updatedAt: jan,
+      );
+      final gift = ExtraordinaryEvent(
+        id: 6,
+        name: 'Gift',
+        direction: EventDirection.inflow,
+        treatment: EventTreatment.instant,
+        totalAmount: 35,
+        currency: 'EUR',
+        eventDate: feb,
         isEphemeral: false,
         isActive: true,
         createdAt: jan,
         updatedAt: jan,
       );
-      final linked = _tx(1, -70, jan), other = _tx(2, -70, jan), refund = _tx(3, 20, feb);
+      final financed = _tx(1, -70, jan), refund = _tx(3, 35, feb);
+      ExtraordinaryEventEntry entry(int id, int eventId, DateTime day, double amount) => ExtraordinaryEventEntry(
+        id: id,
+        eventId: eventId,
+        date: day,
+        amount: amount,
+        entryKind: EventEntryKind.manual,
+        description: '',
+        createdAt: jan,
+      );
       final ledger = resolveLedger(
-        transactions: [linked, other, refund],
+        transactions: [financed, refund],
         adjustments: AdjustmentInputs(
-          events: [event],
+          events: [creditLine, gift],
+          entriesByEvent: {
+            5: [entry(1, 5, jan, 70)],
+          },
+          reimbursementsByEvent: const {},
+        ),
+        offsets: OffsetInputs(links: [_link(10, 1, 35, refund: 3)], incomes: const {}),
+        financedLabel: (n) => 'Financed: $n',
+      );
+      expect(ledger.roles[1], LedgerRole.adjustment, reason: 'the credit line still finances it');
+      expect(ledger.adjustmentLabels, {1: 'Financed: Credit line'});
+      expect(ledger.offsets.netOf(financed), -35, reason: 'and half of it came back');
+      expect(ledger.roles[3], LedgerRole.refund, reason: "the gift's anchor of the same day and amount does not take the refund");
+
+      // Paid back in full, it stays the credit line's: its role is not lost to the refund.
+      final full = resolveLedger(
+        transactions: [financed, _tx(4, 70, feb)],
+        adjustments: AdjustmentInputs(
+          events: [creditLine],
+          entriesByEvent: {
+            5: [entry(1, 5, jan, 70)],
+          },
+          reimbursementsByEvent: const {},
+        ),
+        offsets: OffsetInputs(links: [_link(10, 1, 70, refund: 4)], incomes: const {}),
+      );
+      expect(full.roles[1], LedgerRole.adjustment);
+      expect(full.offsets.isFullyRefunded(financed), isTrue);
+    });
+
+    test('canTakeRefund: an outflow in the currency, not cancelled, not paid back in full, no transfer or no-op', () {
+      final open = _tx(1, -100, jan), paidBack = _tx(2, -40, jan), usd = _tx(3, -10, jan, currency: 'USD');
+      final cancelled = _tx(4, -10, jan, status: TransactionStatus.cancelled), inflow = _tx(5, 40, feb), partly = _tx(6, -50, jan);
+      final r2 = _tx(7, 10, feb), financed = _tx(8, -90, jan), toCard = _tx(9, -25, jan, account: 1), fromAccount = _tx(10, 25, jan, account: 2);
+      final creditLine = ExtraordinaryEvent(
+        id: 5,
+        name: 'Credit line',
+        direction: EventDirection.inflow,
+        treatment: EventTreatment.instant,
+        totalAmount: 10000,
+        currency: 'EUR',
+        eventDate: DateTime(2026, 1, 1),
+        isEphemeral: true,
+        isActive: true,
+        createdAt: jan,
+        updatedAt: jan,
+      );
+      final ledger = resolveLedger(
+        transactions: [open, paidBack, usd, cancelled, inflow, partly, r2, financed, toCard, fromAccount],
+        adjustments: AdjustmentInputs(
+          events: [creditLine],
           entriesByEvent: {
             5: [
               ExtraordinaryEventEntry(
                 id: 1,
                 eventId: 5,
                 date: jan,
-                amount: -70,
+                amount: 90,
                 entryKind: EventEntryKind.manual,
                 description: '',
                 createdAt: jan,
@@ -206,20 +281,6 @@ void main() {
           },
           reimbursementsByEvent: const {},
         ),
-        offsets: OffsetInputs(links: [_link(10, 1, 20, refund: 3)], incomes: const {}),
-      );
-      expect(ledger.roles[2], LedgerRole.adjustment, reason: 'the entry went to the row no link names');
-      expect(ledger.roles.containsKey(1), isFalse);
-      expect(ledger.offsets.netOf(linked), -50);
-    });
-
-    test('canTakeRefund: an outflow in the currency, not cancelled, not paid back in full, that nothing else explains', () {
-      final open = _tx(1, -100, jan), paidBack = _tx(2, -40, jan), usd = _tx(3, -10, jan, currency: 'USD');
-      final cancelled = _tx(4, -10, jan, status: TransactionStatus.cancelled), inflow = _tx(5, 40, feb), partly = _tx(6, -50, jan);
-      final r2 = _tx(7, 10, feb);
-      final ledger = resolveLedger(
-        transactions: [open, paidBack, usd, cancelled, inflow, partly, r2],
-        adjustments: _noAdjustments,
         offsets: OffsetInputs(links: [_link(10, 2, 40, refund: 5), _link(11, 6, 10, refund: 7)], incomes: const {}),
       );
       bool can(Transaction t) => canTakeRefund(t, currency: 'EUR', ledger: ledger);
@@ -230,6 +291,10 @@ void main() {
       expect(can(cancelled), isFalse);
       expect(can(inflow), isFalse);
       expect(canTakeRefund(usd, currency: 'USD', ledger: ledger), isTrue);
+      expect(ledger.roles[8], LedgerRole.adjustment);
+      expect(can(financed), isTrue, reason: "a credit line's drawdown can be paid back too");
+      expect(ledger.roles[9], LedgerRole.transfer);
+      expect(can(toCard), isFalse, reason: 'a transfer leg is no expense');
     });
 
     test('only the roles a refund link gives keep the category the row has', () {

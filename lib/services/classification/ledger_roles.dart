@@ -85,10 +85,11 @@ class LedgerResolution {
 /// nor an adjustment. Then the refunds the user linked to expenses
 /// ([offsets], see [resolveOffsets]): an expense that came back in full is
 /// [LedgerRole.refunded], an inflow all of which paid expenses back is
-/// [LedgerRole.refund]. An event's anchor, entries and reimbursements only
-/// match the rows nothing else explains, linked ones included
-/// ([resolveAdjustments]: same day, cents and sign, the oldest first). Labels
-/// default to the event's name. Pure: no IO.
+/// [LedgerRole.refund]. An event's anchor, entries and reimbursements match
+/// the rows the pairs leave ([resolveAdjustments]: same day, cents and sign,
+/// the oldest first), but no refund a link uses: an expense can be both an
+/// event's (a credit line's drawdown) and paid back in part, and then it stays
+/// [LedgerRole.adjustment]. Labels default to the event's name. Pure: no IO.
 LedgerResolution resolveLedger({
   required List<Transaction> transactions,
   required AdjustmentInputs adjustments,
@@ -121,7 +122,7 @@ LedgerResolution resolveLedger({
   final offsetResolution = offsets.links.isEmpty
       ? OffsetResolution.empty
       : resolveOffsets(byId: {for (final t in transactions) t.id: t}, explained: roles.keys.toSet(), inputs: offsets);
-  final linked = offsetResolution.linkedTransactionIds;
+  final usedRefunds = offsetResolution.usedOfTransaction.keys.toSet();
 
   var adjustmentLabels = const <int, String>{};
   var savingItems = const <SavingScheduleItem>[];
@@ -133,7 +134,7 @@ LedgerResolution resolveLedger({
       reimbursementsByEvent: adjustments.reimbursementsByEvent,
       transactions: [
         for (final t in transactions)
-          if (!roles.containsKey(t.id) && !linked.contains(t.id)) t,
+          if (!roles.containsKey(t.id) && !usedRefunds.contains(t.id)) t,
       ],
       dayKey: ledgerDayKey,
       adjustedLabel: adjustedLabel ?? same,
@@ -149,7 +150,7 @@ LedgerResolution resolveLedger({
   }
 
   for (final applied in offsetResolution.applied) {
-    if (offsetResolution.isFullyRefunded(applied.expense)) roles[applied.expense.id] = LedgerRole.refunded;
+    if (offsetResolution.isFullyRefunded(applied.expense)) roles.putIfAbsent(applied.expense.id, () => LedgerRole.refunded);
   }
   for (final t in transactions) {
     if (offsetResolution.usedOfTransaction.containsKey(t.id) && offsetResolution.isFullyUsed(t)) roles[t.id] = LedgerRole.refund;
@@ -164,11 +165,14 @@ LedgerResolution resolveLedger({
 }
 
 /// Whether [expense] can take part of a refund in [currency]: an outflow in
-/// it, not cancelled, not refunded in full yet, that nothing else in [ledger]
-/// explains (a transfer, a no-op, an adjustment).
+/// it, not cancelled, not refunded in full yet, that [ledger] does not explain
+/// as a transfer or a no-op. One an event accounts for (a credit line's
+/// drawdown) can: it stays the event's, and the refund then counts as little
+/// as the expense does.
 bool canTakeRefund(Transaction expense, {required String currency, required LedgerResolution ledger}) {
   if (expense.amount >= 0 || expense.currency != currency || expense.status == TransactionStatus.cancelled) return false;
-  if (ledger.roles.containsKey(expense.id)) return false;
+  final role = ledger.roles[expense.id];
+  if (role != null && role != LedgerRole.adjustment) return false;
   return (ledger.offsets.netOf(expense) * 100).round() < 0;
 }
 

@@ -945,14 +945,21 @@ class AppStrings {
       ? "È un'entrata di reddito: indica solo la parte che è un rimborso. Se è già in Entrate come Rimborso (un rimborso in busta paga), collega quel record con 🔗 in Entrate invece di questa entrata, altrimenti il rimborso conterebbe due volte."
       : 'This is income: say only the part of it that is a refund. If that part is already in Income as a Refund (a payslip refund), link that record with 🔗 in Income instead of this inflow, or the refund would count twice.';
   String refundPickOnly(String currency) => _it
-      ? 'Sono elencate le uscite in $currency non ancora rimborsate per intero e che il registro non spiega già (trasferimenti, storni, rettifiche).'
-      : 'Listed: the outflows in $currency not refunded in full yet, that the ledger does not explain already (transfers, no-ops, adjustments).';
+      ? 'Sono elencate le uscite in $currency non ancora rimborsate per intero che non sono trasferimenti o storni. Una spesa imputata a un evento (una linea di credito) resta sua: il rimborso collegato allora non entra nel cash flow, come lei.'
+      : 'Listed: the outflows in $currency not refunded in full yet that are no transfer or no-op. An expense an event accounts for (a credit line) stays the event\'s: the refund linked to it then stays out of the cash flow, as the expense does.';
   String refundPickConfirm(int n) =>
       _it ? (n == 1 ? 'Usa per 1 spesa' : 'Usa per $n spese') : (n == 1 ? 'Use for 1 expense' : 'Use for $n expenses');
   String get refundAllocateTitle => _it ? 'Quanto rimborsa di ogni spesa' : 'How much of each expense it pays back';
   String refundLeftOf(String left, String total) => _it ? 'Rimborso da usare: $left di $total' : 'Refund left to use: $left of $total';
   String refundExpenseLeft(String left) => _it ? 'Da rimborsare: $left' : 'Not refunded yet: $left';
   String get refundTooMuch => _it ? 'Più di quanto resta' : 'More than what is left';
+  String refundOverExpenses(String part, String room) => _it
+      ? 'Il rimborso ($part) supera quanto le spese scelte possono ancora ricevere ($room): scegli altre spese o riduci la parte di rimborso.'
+      : 'The refund ($part) is more than the expenses picked can still take ($room): pick more expenses, or lower the refund part.';
+  String refundLeftToAssign(String left) =>
+      _it ? 'Il rimborso va usato tutto: restano $left da assegnare.' : 'All of the refund is to be used: $left left to assign.';
+  String beforeRefundsNote(String gross) => _it ? 'prima dei rimborsi: $gross' : 'before refunds: $gross';
+  String refundNotUsedNote(String whole) => _it ? 'non ancora usato, su $whole' : 'not used yet, of $whole';
   String get refundLink => _it ? 'Collega' : 'Link';
   String refundLinkedSnack(int n) => _it
       ? (n == 1 ? 'Rimborso collegato a 1 spesa' : 'Rimborso collegato a $n spese')

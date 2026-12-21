@@ -238,10 +238,12 @@ mixin _SpendingDrillDown<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }) async {
     if (idsOf(spendingOf(widget)).isEmpty) return;
     final ids = _MappedListenable(_spendingLive, idsOf);
+    final offsets = _MappedListenable(_spendingLive, (d) => d.offsets);
     try {
-      await showTransactionsSheet(context, ids: ids, title: title, locale: locale);
+      await showTransactionsSheet(context, ids: ids, title: title, locale: locale, offsets: offsets);
     } finally {
       ids.dispose();
+      offsets.dispose();
     }
   }
 }
@@ -265,12 +267,16 @@ class _MappedListenable<S, T> extends ChangeNotifier implements ValueListenable<
 /// A list of transactions, biggest first, in a sheet; tapping one swaps the
 /// list for the classification wizard's card in the same sheet (no dialog
 /// over the sheet). [ids] are the rows to list; when it changes (e.g. a row
-/// re-classified out of a Sankey node) the list follows.
+/// re-classified out of a Sankey node) the list follows. With [offsets] (the
+/// spending figures' links), a row shows what those figures count of it: an
+/// expense net of its refunds, a refund for what is left of it. Without, the
+/// amounts the rows moved, as an account's balance moved by them.
 Future<void> showTransactionsSheet(
   BuildContext context, {
   required ValueListenable<List<int>> ids,
   required String title,
   required String locale,
+  ValueListenable<OffsetResolution>? offsets,
 }) => showModalBottomSheet<void>(
   context: context,
   showDragHandle: true,
@@ -278,7 +284,7 @@ Future<void> showTransactionsSheet(
   builder: (_) => DraggableScrollableSheet(
     expand: false,
     initialChildSize: 0.6,
-    builder: (ctx, controller) => _NodeTransactionsSheet(ids: ids, title: title, locale: locale, controller: controller),
+    builder: (ctx, controller) => _NodeTransactionsSheet(ids: ids, offsets: offsets, title: title, locale: locale, controller: controller),
   ),
 );
 
@@ -287,10 +293,11 @@ Future<void> showTransactionsSheet(
 /// sheet). Back / Skip / Apply return to the list, which follows the ledger.
 class _NodeTransactionsSheet extends ConsumerStatefulWidget {
   final ValueListenable<List<int>> ids;
+  final ValueListenable<OffsetResolution>? offsets;
   final String title;
   final String locale;
   final ScrollController controller;
-  const _NodeTransactionsSheet({required this.ids, required this.title, required this.locale, required this.controller});
+  const _NodeTransactionsSheet({required this.ids, this.offsets, required this.title, required this.locale, required this.controller});
 
   @override
   ConsumerState<_NodeTransactionsSheet> createState() => _NodeTransactionsSheetState();
@@ -327,21 +334,39 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
     }
 
     final txs = ref.watch(allTransactionsProvider).value ?? const <Transaction>[];
-    return ValueListenableBuilder<List<int>>(
-      valueListenable: widget.ids,
-      builder: (context, idList, _) {
-        // Exactly the rows asked for, biggest first (|amount| in the row's own
-        // currency); newest, then id, break ties.
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.ids, ?widget.offsets]),
+      builder: (context, _) {
+        final idList = widget.ids.value;
+        // What each row counts: an expense net of the refunds linked to it, a
+        // refund for what is left of it — as every node counts them.
+        final offsets = widget.offsets?.value ?? OffsetResolution.empty;
+        double counted(Transaction t) => t.amount < 0 ? offsets.netOf(t) : offsets.residualOf(t);
+        // Exactly the rows asked for, biggest first (|amount| counted, in the
+        // row's own currency); newest, then id, break ties.
         final ids = idList.toSet();
         final rows = txs.where((t) => ids.contains(t.id)).toList()
           ..sort((a, b) {
-            final c = b.amount.abs().compareTo(a.amount.abs());
+            final c = counted(b).abs().compareTo(counted(a).abs());
             if (c != 0) return c;
             final d = b.valueDate.compareTo(a.valueDate);
             return d != 0 ? d : a.id.compareTo(b.id);
           });
         final dateFmt = fmt.shortDateFormat(widget.locale);
         final amtFmt = fmt.amountFormat(widget.locale);
+        final s = ref.watch(appStringsProvider);
+        // The row's own amount, when its refunds make it count less.
+        Widget subtitle(Transaction t) {
+          final date = dateFmt.format(t.valueDate);
+          if ((counted(t) * 100).round() == (t.amount * 100).round()) return Text(date);
+          final whole = '${amtFmt.format(t.amount)} ${t.currency}';
+          return PrivacySentence(
+            '$date · ${t.amount < 0 ? s.beforeRefundsNote(privacySlot(0)) : s.refundNotUsedNote(privacySlot(0))}',
+            figures: [whole],
+            key: ValueKey('sankeyTxGross:${t.id}'),
+          );
+        }
+
         return Column(
           children: [
             Padding(
@@ -358,10 +383,10 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
                     key: ValueKey('sankeyTx:${t.id}'),
                     dense: true,
                     title: Text(t.description, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(dateFmt.format(t.valueDate)),
+                    subtitle: subtitle(t),
                     trailing: _loadingId == t.id
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : PrivacyText('${amtFmt.format(t.amount)} ${t.currency}'),
+                        : PrivacyText('${amtFmt.format(counted(t))} ${t.currency}'),
                     onTap: _loadingId == null ? () => _open(t) : null,
                   );
                 },

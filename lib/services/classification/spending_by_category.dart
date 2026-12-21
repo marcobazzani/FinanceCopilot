@@ -204,6 +204,10 @@ class SpendingByCategoryData {
   /// The refunds linked to expenses (see [RefundTimingEntry]).
   final List<RefundTimingEntry> refundTiming;
 
+  /// The refunds linked to expenses that the figures count (see
+  /// [aggregateSpendingByCategory]): what a row of them counts for.
+  final OffsetResolution offsets;
+
   const SpendingByCategoryData({
     required this.years,
     required this.currentYear,
@@ -214,6 +218,7 @@ class SpendingByCategoryData {
     this.entries = const [],
     this.refundEntries = const [],
     this.refundTiming = const [],
+    this.offsets = OffsetResolution.empty,
   });
 
   /// [SpendingPeriod.refundedInOtherPeriods] and
@@ -491,6 +496,12 @@ class _PeriodSums {
 /// [SavingScheduleItem]): a negative one — a spread outflow setting money
 /// aside — is spending, like any outflow; a positive one brings money in
 /// and, like an uncategorized inflow, is not.
+///
+/// [offsets]: each expense counts net of the refunds linked to it, each
+/// refund for what is left of it. A refund linked to an expense of
+/// [accountedElsewhere] (one an event accounts for, as a credit line's
+/// drawdown) is outside the cash flow as its expense is: it moves nothing
+/// between periods.
 Future<SpendingByCategoryData> aggregateSpendingByCategory({
   required List<Transaction> transactions,
   required Map<int, Category> categories,
@@ -501,6 +512,7 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
   Set<int> excludedIds = const {},
   List<SavingScheduleItem> savingItems = const [],
   OffsetResolution offsets = OffsetResolution.empty,
+  Set<int> accountedElsewhere = const {},
 }) async {
   final years = <int, _PeriodSums>{};
   final months = <(int, int), _PeriodSums>{};
@@ -609,6 +621,7 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
   DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
   for (final a in offsets.applied) {
     final e = a.expense;
+    if (accountedElsewhere.contains(e.id)) continue;
     final expenseCounts = !afterCutoff(e.valueDate), refundCounts = !afterCutoff(a.refundDay);
     if (!expenseCounts && !refundCounts) continue;
     final atExpense = expenseCounts ? await rateOn(e.currency, e.valueDate) : null;
@@ -644,5 +657,6 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
     entries: entries,
     refundEntries: refundEntries..sort((a, b) => a.day.compareTo(b.day)),
     refundTiming: refundTiming,
+    offsets: offsets,
   );
 }

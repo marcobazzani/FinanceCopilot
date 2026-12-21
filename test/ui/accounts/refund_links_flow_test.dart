@@ -18,6 +18,7 @@ import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
 import 'package:finance_copilot/services/domain/expense_offset_service.dart';
 import 'package:finance_copilot/services/domain/expense_offsets.dart';
+import 'package:finance_copilot/services/domain/extraordinary_event_service.dart';
 import 'package:finance_copilot/services/domain/income_service.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart';
@@ -185,16 +186,22 @@ void main() {
       await settle(tester);
       expect(find.text(s.refundTooMuch), findsOneWidget, reason: 'more than the groceries cost');
       expect(tester.widget<FilledButton>(find.byKey(const Key('refundLink'))).onPressed, isNull);
+      // All of the refund is to be used: with 5 of it left over, nothing links.
       await tester.enterText(find.byKey(ValueKey('refundAmount_$groceries')), '15');
       await settle(tester);
       expect(find.text(s.refundLeftOf(euro.format(5), euro.format(100))), findsOneWidget);
+      expect(find.text(s.refundLeftToAssign(euro.format(5))), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundLink'))).onPressed, isNull);
+      await tester.enterText(find.byKey(ValueKey('refundAmount_$groceries')), '20');
+      await settle(tester);
+      expect(find.byKey(const Key('refundShortfall')), findsNothing);
       await tap(tester, find.byKey(const Key('refundLink')));
 
       expect(find.text(s.refundLinkedSnack(2)), findsOneWidget);
       expect(find.text(s.refundPickTitle), findsNothing, reason: 'back on the ledger');
       expect(
         [for (final l in await links()) (l.expenseId, l.refundTransactionId, l.amount)],
-        [(shoes, refund, 80.0), (groceries, refund, 15.0)],
+        [(shoes, refund, 80.0), (groceries, refund, 20.0)],
       );
       await settle(tester);
 
@@ -202,18 +209,18 @@ void main() {
       expect(find.descendant(of: row('Shoes'), matching: find.text(s.ledgerRoleName(LedgerRole.refunded))), findsOneWidget);
       expect(find.byKey(ValueKey('txCategory:$shoes')), findsNothing, reason: 'nothing of it is spending to classify');
       expect(
-        find.descendant(of: find.byKey(ValueKey('txRefundedNet:$groceries')), matching: find.text(s.refundedNetLabel(rowMoney.format(-25)))),
+        find.descendant(of: find.byKey(ValueKey('txRefundedNet:$groceries')), matching: find.text(s.refundedNetLabel(rowMoney.format(-20)))),
         findsOneWidget,
       );
       expect(find.descendant(of: find.byKey(ValueKey('txRefundFor:$refund')), matching: find.text(s.refundForManyLabel(2))), findsOneWidget);
-      expect(find.byKey(ValueKey('txCategory:$refund')), findsOneWidget, reason: '5 of it is left: it still takes a category');
+      expect(find.byKey(ValueKey('txCategory:$refund')), findsNothing, reason: 'used in full: nothing of it is left to classify');
       expect(find.byKey(ValueKey('txCategory:$train')), findsOneWidget);
-      // A paid back expense is no adjustment nor spread: its menu is gone; the others keep theirs.
+      // An expense paid back can still be marked as an adjustment or spread:
+      // an event can account for it as well (a credit line's drawdown).
       Finder menuOf(String desc) => find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<String>));
-      expect(menuOf('Groceries'), findsNothing);
-      expect(menuOf('Shoes'), findsNothing);
-      expect(menuOf('Train'), findsOneWidget);
-      expect(menuOf('Shoes returned'), findsOneWidget, reason: 'an inflow can still be flagged as income');
+      for (final desc in ['Groceries', 'Shoes', 'Train', 'Shoes returned']) {
+        expect(menuOf(desc), findsOneWidget, reason: desc);
+      }
     } finally {
       await unmount(tester);
     }
@@ -324,7 +331,16 @@ void main() {
       expect(field(tester, const Key('refundPart')), figure(50));
       await pick(tester, 'Train');
       await tap(tester, find.byKey(const Key('refundPickConfirm')));
+      // The record is 50, the train cost 30: the refund is more than the expense, nothing links.
       expect(field(tester, ValueKey('refundAmount_$train')), figure(30));
+      expect(find.text(s.refundOverExpenses(euro.format(50), euro.format(30))), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('refundLink'))).onPressed, isNull);
+      await tap(tester, find.widgetWithText(TextButton, s.cancel));
+      // Only 30 of the record pays the train back: said in the refund part, it links.
+      await tester.enterText(find.byKey(const Key('refundPart')), '30');
+      await settle(tester);
+      await tap(tester, find.byKey(const Key('refundPickConfirm')));
+      expect(find.byKey(const Key('refundShortfall')), findsNothing);
       await tap(tester, find.byKey(const Key('refundLink')));
       expect([for (final l in await links()) (l.expenseId, l.incomeId, l.amount)], [(train, payslip, 30.0)]);
       expect(find.text(s.refundLinkedSnack(1)), findsOneWidget);
@@ -395,6 +411,42 @@ void main() {
       expect(screen.transaction!.id, train);
       expect(screen.account.id, fineco);
       expect(find.byKey(const Key('txMarkAsRefund')), findsNothing, reason: 'an expense pays nothing back');
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("a credit line's drawdown can be paid back too: it stays financed, and shows what it cost net", (tester) async {
+    final events = ExtraordinaryEventService(db);
+    final creditLine = await events.create(
+      name: 'Credit line',
+      direction: EventDirection.inflow,
+      treatment: EventTreatment.instant,
+      totalAmount: 10000,
+      currency: 'EUR',
+      eventDate: DateTime(2026, 1, 1),
+      isEphemeral: true,
+    );
+    await events.addManualEntry(eventId: creditLine, date: DateTime(2026, 3, 3), amount: 30, description: 'Train');
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      expect(find.descendant(of: row('Train'), matching: find.text(s.financedForLabel('Credit line'))), findsOneWidget);
+      await markAsRefund(tester, 'Shoes returned');
+      expect(find.text('Train'), findsOneWidget, reason: 'an expense an event accounts for can be picked');
+      await tester.enterText(find.byKey(const Key('refundPart')), '20');
+      await settle(tester);
+      await pick(tester, 'Train');
+      await tap(tester, find.byKey(const Key('refundPickConfirm')));
+      await tap(tester, find.byKey(const Key('refundLink')));
+      expect([for (final l in await links()) (l.expenseId, l.amount)], [(train, 20.0)]);
+      await settle(tester);
+
+      // Both apply: still the credit line's, and 20 of it came back.
+      expect(find.descendant(of: row('Train'), matching: find.text(s.financedForLabel('Credit line'))), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(ValueKey('txRefundedNet:$train')), matching: find.text(s.refundedNetLabel(rowMoney.format(-10)))),
+        findsOneWidget,
+      );
     } finally {
       await unmount(tester);
     }

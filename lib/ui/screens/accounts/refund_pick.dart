@@ -225,8 +225,9 @@ class _RefundPickBar extends StatelessWidget {
 /// How much of each picked expense the refund pays back: each prefilled with
 /// what is left of it, while the refund lasts (oldest first). The amounts
 /// are read in the locale; Link is off while one cannot be read, is not
-/// positive, or more than what is left of its expense, or while they add up
-/// to more than what is left of the refund.
+/// positive, or more than what is left of its expense, and until they add up
+/// to the whole refund ([RefundPick.left]: the refund part): a refund more
+/// than the picked expenses can take is no link to make, it says so.
 class _RefundAllocationDialog extends ConsumerStatefulWidget {
   final RefundPick pick;
   final List<Transaction> expenses;
@@ -298,8 +299,17 @@ class _RefundAllocationDialogState extends ConsumerState<_RefundAllocationDialog
       if (error != null) problems = true;
       if (v != null && error == null) total += _cents(v);
     }
-    final over = total > _cents(widget.pick.left);
-    final canLink = !problems && !over && total > 0;
+    final part = _cents(widget.pick.left);
+    final over = total > part;
+    // What the picked expenses can still take, all together: less than the
+    // refund, and no amounts make the link.
+    final room = widget.expenses.fold<int>(0, (a, t) => a + _cents(_leftOf(t)));
+    final ({String template, List<String> figures})? shortfall = room < part
+        ? (template: s.refundOverExpenses(privacySlot(0), privacySlot(1)), figures: [money.format(part / 100), money.format(room / 100)])
+        : (!problems && !over && total < part
+              ? (template: s.refundLeftToAssign(privacySlot(0)), figures: [money.format((part - total) / 100)])
+              : null);
+    final canLink = !problems && total == part && total > 0;
 
     return AlertDialog(
       title: Text(s.refundAllocateTitle),
@@ -315,6 +325,15 @@ class _RefundAllocationDialogState extends ConsumerState<_RefundAllocationDialog
               key: const Key('refundLeft'),
               style: theme.textTheme.bodyMedium?.copyWith(color: over ? theme.colorScheme.error : null, fontWeight: FontWeight.w600),
             ),
+            if (shortfall != null) ...[
+              const SizedBox(height: 4),
+              PrivacySentence(
+                shortfall.template,
+                figures: shortfall.figures,
+                key: const Key('refundShortfall'),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+              ),
+            ],
             const SizedBox(height: 8),
             Flexible(
               child: ListView(

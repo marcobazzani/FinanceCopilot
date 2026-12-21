@@ -108,6 +108,24 @@ void main() {
       await tester.tapAt(const Offset(10, 10));
       await h.settle(tester);
 
+      // The groceries node lists each row for what it counts: the 200 of
+      // February net of the 50 paid back, its own amount under it.
+      await tester.ensureVisible(find.byKey(Key('sankeyNode:out:$groceries')));
+      await h.settle(tester);
+      await tap(tester, find.byKey(Key('sankeyNode:out:$groceries')));
+      final february = find.byKey(ValueKey('sankeyTx:${ids['CONAD 2026-02-10']}'));
+      expect(find.descendant(of: february, matching: find.text('-150.00 EUR')), findsOneWidget);
+      expect(find.descendant(of: february, matching: find.text('2/10/2026 · ${s.beforeRefundsNote('-200.00 EUR')}')), findsOneWidget);
+      final january = find.byKey(ValueKey('sankeyTx:${ids['CONAD 2026-01-10']}'));
+      expect(find.descendant(of: january, matching: find.text('-220.00 EUR')), findsOneWidget);
+      expect(
+        find.descendant(of: january, matching: find.text('1/10/2026')),
+        findsOneWidget,
+        reason: 'no refund: nothing more to say',
+      );
+      await tester.tapAt(const Offset(10, 10));
+      await h.settle(tester);
+
       await tap(tester, find.byKey(const Key('cfExpensesCard')));
       expect(inKey('cfStatTotal', money.format(-60)), findsOneWidget);
       expect(inKey('cfSpendingCategory:$groceries', money.format(370)), findsOneWidget, reason: '220 + 200 − 50 back');
