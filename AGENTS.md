@@ -309,7 +309,7 @@ The app runs sandboxed on macOS. All internal data lives inside the container.
 - `lib/ui/screens/accounts/accounts_screen.dart` — Account list
 - `lib/ui/screens/accounts/refund_pick.dart` — "Mark as a refund" (an inflow's editor or row menu, a refund `Income` record): All accounts in pick mode, listing only the expenses it can pay back, then how much of each; `refund_links_section.dart` lists and unlinks the links on the transaction and income edit forms
 - `lib/ui/screens/events/transaction_edit_screen.dart` — The transaction editor, the one place a transaction is worked on: its fields (Save never writes the category), then its classification card (or why the ledger leaves it no category), its actions, what it is linked to (the event or credit line that accounts for it, its refunds). Every place that shows a transaction opens it with `openTransactionEditor`
-- `lib/ui/screens/events/transaction_actions.dart` — `TransactionAction` (flag as income, mark as a refund, assign to a credit line, spread spending): one list (`transactionActionsFor`) for the editor's buttons and a ledger row's ⋮ shortcuts
+- `lib/ui/screens/events/transaction_actions.dart` — `TransactionAction` (flag as income, mark as a refund, assign to a credit line, spread spending): one list (`transactionActionsFor`) for the editor's buttons and a ledger row's ⋮ shortcuts. A row the ledger explains otherwise (transfer, no-op, adjustment, cancelled) is offered no refund, credit line or spread: the ledger would match none of them to it
 - `lib/ui/screens/accounts/capex_screen.dart` — Adjustments screen
 - `lib/ui/screens/import/import_screen.dart` — CSV import (split into part files)
 - `lib/utils/date_parser.dart` — Comprehensive multi-format date parser

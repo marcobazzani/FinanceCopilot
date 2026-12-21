@@ -8,7 +8,8 @@
 //   offers the actions it takes.
 // - Its actions run from it: an outflow assigned to a credit line shows as
 //   financed, linked to the line; an inflow flagged as income is recorded;
-//   spreading an outflow seeds the event form with it.
+//   spreading an outflow seeds the event form with it. An outflow the ledger
+//   explains otherwise takes none, in the editor or the row's menu.
 // - Privacy masks the row's amount, never the words around it.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
@@ -25,6 +26,8 @@ import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/category_service.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
 import 'package:finance_copilot/services/classification/transaction_classifier_service.dart';
+import 'package:finance_copilot/services/domain/expense_offset_service.dart';
+import 'package:finance_copilot/services/domain/expense_offsets.dart' show RefundSource;
 import 'package:finance_copilot/services/domain/extraordinary_event_service.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart';
@@ -50,7 +53,14 @@ void main() {
 
   /// A row of [account] as an import writes it: with the merchant key, the
   /// counterparty and the entry kind the classifier reads.
-  Future<int> tx(int account, String desc, double amount, DateTime day, {int? categoryId}) {
+  Future<int> tx(
+    int account,
+    String desc,
+    double amount,
+    DateTime day, {
+    int? categoryId,
+    TransactionStatus status = TransactionStatus.settled,
+  }) {
     final n = TransactionClassifierService.normalize(description: desc, amount: amount);
     return db
         .into(db.transactions)
@@ -62,6 +72,7 @@ void main() {
             amount: amount,
             description: Value(desc),
             categoryId: Value(categoryId),
+            status: Value(status),
             merchantKey: Value(n.merchantKey),
             counterparty: Value(n.counterparty),
             entryKind: Value(n.entryKind),
@@ -270,6 +281,38 @@ void main() {
     }
   });
 
+  testWidgets('an outflow the ledger explains takes no action, in its editor or its row\'s menu; one refunded in full keeps them', (
+    tester,
+  ) async {
+    await tx(main, 'To savings', -100, DateTime(2026, 1, 15));
+    await tx(savings, 'From main', 100, DateTime(2026, 1, 15));
+    await tx(main, 'Voided', -15, DateTime(2026, 1, 16), status: TransactionStatus.cancelled);
+    await tx(main, 'Coop', -12.5, DateTime(2026, 1, 10));
+    final shoes = await tx(main, 'Shoes', -80, DateTime(2026, 1, 5));
+    final returned = await tx(main, 'Shoes returned', 80, DateTime(2026, 1, 9));
+    await ExpenseOffsetService(db).link(RefundSource.transaction(returned), {shoes: 80});
+    await pumpLedger(tester, main);
+    try {
+      Finder menuOf(String desc) => find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<TransactionAction>)).hitTestable();
+      for (final (desc, takes) in [('To savings', false), ('Voided', false), ('Coop', true), ('Shoes', true)]) {
+        expect(menuOf(desc), takes ? findsOneWidget : findsNothing, reason: '$desc: its row\'s menu');
+        await openEditor(tester, desc);
+        for (final a in [TransactionAction.assignToCreditLine, TransactionAction.spreadSpending]) {
+          expect(find.byKey(a.buttonKey), takes ? findsOneWidget : findsNothing, reason: '$desc: ${a.name}');
+        }
+        await tester.pageBack();
+        await settle(tester);
+      }
+      expect(
+        tester.getTopRight(find.descendant(of: row('To savings'), matching: find.text('-EUR100.00'))).dx,
+        tester.getTopRight(find.descendant(of: row('Coop'), matching: find.text('-EUR12.50'))).dx,
+        reason: 'a row without a menu keeps its room: the amounts stay in line',
+      );
+    } finally {
+      await unmount(tester);
+    }
+  });
+
   testWidgets('an outflow assigned to a credit line from its editor shows as financed, and opens the line', (tester) async {
     final fido = await ExtraordinaryEventService(db).create(
       name: 'Fido',
@@ -295,6 +338,7 @@ void main() {
       expect(find.descendant(of: link, matching: find.text(s.financedForLabel('Fido'))), findsOneWidget);
       expect(find.text(s.notCategorizableBecause(s.ledgerRoleName(LedgerRole.adjustment))), findsOneWidget);
       expect(find.byType(TransactionClassifyCard), findsNothing, reason: 'the line accounts for it now');
+      expect(find.byKey(TransactionAction.assignToCreditLine.buttonKey), findsNothing, reason: 'financed already: no second drawdown');
 
       await tap(tester, link);
       expect(find.byType(EventDetailScreen), findsOneWidget);

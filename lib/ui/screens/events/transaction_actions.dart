@@ -59,10 +59,16 @@ enum TransactionAction {
 /// amount reads as one, as a ledger row shows it) can be income and, unless
 /// the ledger explains it otherwise ([role]: a transfer, a no-op, an
 /// adjustment, a cancelled row), pay expenses back. An outflow can be a
-/// credit line's drawdown, or be spread over time.
+/// credit line's drawdown, or be spread over time — unless the ledger
+/// explains it otherwise: the ledger would match neither the drawdown nor
+/// the spread's anchor to it, and both would count all the same, an expense
+/// that is not there. One refunded in full still can: a credit line may have
+/// paid it, and its event then takes the refund back.
 List<TransactionAction> transactionActionsFor(Transaction tx, LedgerRole? role) => tx.amount >= 0
     ? [TransactionAction.flagAsIncome, if (role == null || role == LedgerRole.refund) TransactionAction.markAsRefund]
-    : const [TransactionAction.assignToCreditLine, TransactionAction.spreadSpending];
+    : [
+        if (role == null || role == LedgerRole.refunded) ...const [TransactionAction.assignToCreditLine, TransactionAction.spreadSpending],
+      ];
 
 /// Runs [action] on [tx]. [context] and [ref] belong to the screen it is run
 /// from, which outlives the dialogs the action opens.
@@ -204,7 +210,8 @@ class _CreditLineDialogState extends State<_CreditLineDialog> {
 }
 
 /// A ledger row's menu: the transaction editor's [actions] one tap away;
-/// [onSelected] runs the one picked.
+/// [onSelected] runs the one picked. Without an action there is no menu, its
+/// room kept: the row's amount stays in line with the other rows'.
 class TransactionActionsMenu extends StatelessWidget {
   final List<TransactionAction> actions;
   final AppStrings s;
@@ -212,26 +219,30 @@ class TransactionActionsMenu extends StatelessWidget {
   const TransactionActionsMenu({super.key, required this.actions, required this.s, required this.onSelected});
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<TransactionAction>(
-    iconSize: 18,
-    padding: EdgeInsets.zero,
-    tooltip: s.transactionActionsTooltip,
-    itemBuilder: (_) => [
-      for (final a in actions)
-        PopupMenuItem(
-          key: a.menuKey,
-          value: a,
-          child: Row(
-            children: [
-              Icon(a.icon, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text(a.label(s))),
-            ],
+  Widget build(BuildContext context) {
+    final menu = PopupMenuButton<TransactionAction>(
+      iconSize: 18,
+      padding: EdgeInsets.zero,
+      tooltip: s.transactionActionsTooltip,
+      itemBuilder: (_) => [
+        for (final a in actions)
+          PopupMenuItem(
+            key: a.menuKey,
+            value: a,
+            child: Row(
+              children: [
+                Icon(a.icon, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(a.label(s))),
+              ],
+            ),
           ),
-        ),
-    ],
-    onSelected: onSelected,
-  );
+      ],
+      onSelected: onSelected,
+    );
+    if (actions.isNotEmpty) return menu;
+    return Visibility(visible: false, maintainSize: true, maintainAnimation: true, maintainState: true, child: menu);
+  }
 }
 
 /// The transaction editor's [actions], a button each; [onPressed] runs the

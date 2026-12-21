@@ -153,6 +153,19 @@ void main() {
       eventDate: DateTime(2026, 1, 5),
       isEphemeral: true,
     );
+    // A second outflow like Row 12, the same day: once Row 12 is financed it
+    // offers no second drawdown, this one draws the same amount again.
+    await db
+        .into(db.transactions)
+        .insert(
+          TransactionsCompanion.insert(
+            accountId: account.id,
+            operationDate: DateTime(2026, 1, 12),
+            valueDate: DateTime(2026, 1, 12),
+            amount: -120.5,
+            description: const Value('Row 12 again'),
+          ),
+        );
     await pumpAccount(tester);
     // In the app the shell keeps the events stream listened (dashboard charts,
     // Adjustments tab); an unlistened stream provider is paused and the
@@ -164,15 +177,15 @@ void main() {
       await setPrivate(tester, true);
       Finder inDialog(String text) => find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(text));
 
-      Future<void> flagOutflow() async {
-        final outflow = find.ancestor(of: find.text('Row 12'), matching: find.byType(ListTile)).first;
+      Future<void> flagOutflow(String row) async {
+        final outflow = find.ancestor(of: find.text(row), matching: find.byType(ListTile)).first;
         await tester.tap(find.descendant(of: outflow, matching: find.byTooltip('Actions')));
         await settle(tester);
         await tester.tap(find.text('Assign to a credit line…').last);
         await settle(tester);
       }
 
-      await flagOutflow();
+      await flagOutflow('Row 12');
       expect(inDialog('120.50'), findsOneWidget);
       expect(masked(inDialog('120.50')), isTrue, reason: 'the adjustment amount is position size');
       expect(
@@ -184,7 +197,7 @@ void main() {
       await settle(tester);
 
       // Same day, same amount again: the duplicate warning quotes the amount.
-      await flagOutflow();
+      await flagOutflow('Row 12 again');
       await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
       await settle(tester);
       expect(find.text('Adjustment already exists'), findsOneWidget);
