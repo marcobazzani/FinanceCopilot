@@ -1,8 +1,8 @@
 // Every account ledger (one account, or all of them) shows each row's
 // category: the category's icon in its colour, round, where the row starts,
 // and its name beside the date — "Uncategorized" when it has none. Tapping
-// the icon opens the classification card in a sheet (the wizard's own card)
-// to classify the row from the ledger.
+// the icon opens the row in its editor, on the classification card (the
+// wizard's own card), to classify the row from the ledger.
 //
 // Rows the ledger already explains — a transfer, a no-op pair, an
 // adjustment, a cancelled row — take no category: they keep their in/out
@@ -27,6 +27,7 @@ import 'package:finance_copilot/services/classification/transaction_classifier_s
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart';
 import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
 
 void main() {
   const s = AppStrings.en;
@@ -187,15 +188,17 @@ void main() {
       expect(find.byTooltip(s.classifyTransaction), findsNWidgets(3), reason: 'every row that takes a category');
       await tester.tap(badgeOf(first));
       await settle(tester);
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(TransactionEditScreen), findsOneWidget);
       expect(find.byType(TransactionClassifyCard), findsOneWidget);
       expect(find.text('1 other similar transaction'), findsOneWidget);
 
       await tester.tap(find.byKey(ValueKey('recentCat_$groceries')));
       await settle(tester);
       await tapApply(tester);
+      await tester.pageBack();
+      await settle(tester);
 
-      expect(find.byType(TransactionClassifyCard), findsNothing, reason: 'the sheet closes once applied');
+      expect(find.byType(TransactionClassifyCard), findsNothing, reason: 'back on the ledger');
       expect(await categoryOf(first), groceries);
       expect(await categoryOf(second), groceries, reason: 'same merchant');
       for (final id in [first, second]) {
@@ -208,7 +211,7 @@ void main() {
     }
   });
 
-  testWidgets('Skip closes the sheet and changes nothing', (tester) async {
+  testWidgets('leaving the editor before Apply changes nothing', (tester) async {
     await tx(main, 'Coop', -12.5, DateTime(2026, 1, 10), categoryId: groceries);
     final row = await tx(main, 'Esselunga', -20, DateTime(2026, 1, 12));
     await pumpLedger(tester, await account(main));
@@ -217,11 +220,10 @@ void main() {
       await settle(tester);
       await tester.tap(find.byKey(ValueKey('recentCat_$groceries')));
       await settle(tester);
-      await tester.ensureVisible(find.byKey(const Key('wizardSkip')));
-      await tester.tap(find.byKey(const Key('wizardSkip')));
+      await tester.pageBack();
       await settle(tester);
 
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(TransactionEditScreen), findsNothing);
       expect(await categoryOf(row), isNull);
       expect(find.descendant(of: rowOf('Esselunga'), matching: find.text('Uncategorized')), findsOneWidget);
     } finally {
@@ -270,22 +272,22 @@ void main() {
       await tester.tap(badgeOf(row), warnIfMissed: false);
       await settle(tester);
       expect(find.text(s.nSelected(2)), findsOneWidget);
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(TransactionEditScreen), findsNothing);
     } finally {
       await unmount(tester);
     }
   });
 
-  testWidgets('a row that cannot be classified opens a sheet that says so, and closes', (tester) async {
+  testWidgets('a row that cannot be classified opens its editor, which says so, and closes', (tester) async {
     final out = await tx(main, 'To savings', -100, DateTime(2026, 1, 15));
     await tx(savings, 'From main', 100, DateTime(2026, 1, 15));
     final row = await (db.select(db.transactions)..where((t) => t.id.equals(out))).getSingle();
     await pumpScreen(
       tester,
       Scaffold(
-        body: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showTransactionClassifySheet(context, tx: row, title: s.classifyTransaction),
+        body: Consumer(
+          builder: (context, ref, _) => TextButton(
+            onPressed: () => openTransactionEditor(context, ref, row),
             child: const Text('open'),
           ),
         ),
@@ -294,12 +296,13 @@ void main() {
     try {
       await tester.tap(find.text('open'));
       await settle(tester);
-      expect(find.text(s.transactionNotClassifiable), findsOneWidget);
+      expect(find.byKey(const Key('notCategorizableNote')), findsOneWidget);
+      expect(find.text(s.notCategorizableBecause(s.ledgerRoleName(LedgerRole.transfer))), findsOneWidget);
       expect(find.byType(TransactionClassifyCard), findsNothing);
 
-      await tester.tap(find.byType(CloseButton));
+      await tester.pageBack();
       await settle(tester);
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(TransactionEditScreen), findsNothing);
     } finally {
       await unmount(tester);
     }

@@ -9,6 +9,7 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/untracked_explanation.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
 
 import 'dashboard_harness.dart';
@@ -105,9 +106,9 @@ void main() {
         ),
       );
 
-      // A row opens the classification card, as any node's.
+      // A row opens in its editor, as any node's.
       await tap(tester, friendRow);
-      expect(find.byKey(const Key('sankeySheetBack')), findsOneWidget);
+      expect(find.byType(TransactionEditScreen), findsOneWidget);
     } finally {
       await h.unmount(tester);
     }

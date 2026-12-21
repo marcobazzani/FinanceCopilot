@@ -84,6 +84,13 @@ class ExtraordinaryEventService {
 
   Future<List<ExtraordinaryEvent>> getAll({DateTime? through}) => _activeEvents(through: through).get();
 
+  /// The active credit lines: the ephemeral inflows, money that can be
+  /// borrowed and spent. An outflow assigned to one is a drawdown of it.
+  Future<List<ExtraordinaryEvent>> getCreditLines({DateTime? through}) async => [
+    for (final e in await getAll(through: through))
+      if (e.direction == EventDirection.inflow && e.isEphemeral) e,
+  ];
+
   /// Load events + their entries + buffer reimbursements, pre-grouped for
   /// [resolveAdjustments]. Shared by the ledger UI and the classifier so both
   /// see the same adjustment rows.

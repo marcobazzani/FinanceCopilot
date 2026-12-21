@@ -99,7 +99,7 @@ Future<void> _showCashFlowExplanation(
 
 /// What one row of the table is made of, opened over the table:
 /// - a category / type / uncategorized row: its transactions, in the same
-///   sheet as the Sankey's (biggest first, each one can be classified);
+///   sheet as the Sankey's (biggest first, each one opens in its editor);
 /// - an income or pension row: the records summed into it;
 /// - an investment, adjustment or account row: the values it was read from
 ///   at both ends of the period, and an investment's events in the period.

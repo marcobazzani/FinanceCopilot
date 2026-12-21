@@ -8,12 +8,12 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
-import 'package:finance_copilot/services/classification/rule_service.dart' show RuleInput;
-import 'package:finance_copilot/services/domain/expense_offsets.dart' show RefundSource;
 import 'package:finance_copilot/services/providers/providers.dart';
-import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart' show openRefundPicker;
 import 'package:finance_copilot/ui/screens/accounts/refund_links_section.dart';
+import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
 import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show currencySymbol;
+import 'package:finance_copilot/ui/screens/events/event_detail_screen.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_actions.dart';
 import 'package:finance_copilot/ui/widgets/category_ui.dart';
 import 'package:finance_copilot/ui/widgets/edit_form_fields.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
@@ -44,7 +44,32 @@ Future<bool> confirmAndDeleteTransaction(BuildContext context, WidgetRef ref, Tr
   return true;
 }
 
-/// Edit an existing transaction or create a new one.
+/// Opens the transaction editor on [tx], with the account it is in: how every
+/// place that shows a transaction opens it — a ledger row and its category
+/// badge, the Cash Flow rows, the Sankey and explain lists.
+Future<void> openTransactionEditor(BuildContext context, WidgetRef ref, Transaction tx) async {
+  final account =
+      ref.read(accountsProvider).value?.where((a) => a.id == tx.accountId).firstOrNull ??
+      await ref.read(accountServiceProvider).getById(tx.accountId);
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => TransactionEditScreen(transaction: tx, account: account),
+    ),
+  );
+}
+
+/// The transaction editor, the one place a transaction is worked on (see
+/// [openTransactionEditor]), or the form of a new one.
+///
+/// An existing transaction shows, top to bottom: its fields, saved with
+/// Save; then its classification card — the wizard's: a category, and the
+/// rule that gives it, applied at once — or why the ledger leaves it no
+/// category; the actions it takes, as a ledger row's menu offers them
+/// ([transactionActionsFor]); what it is linked to (the event that accounts
+/// for it, a credit line it was paid with, its refunds); and the cells it
+/// was imported from. A new transaction is its fields and its category.
 class TransactionEditScreen extends ConsumerStatefulWidget {
   final Transaction? transaction; // null = create new
   final Account account;
@@ -69,8 +94,10 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
   late TextEditingController _currencyCtrl;
   late TransactionStatus _status;
   late DateTime _selectedDate;
+
+  /// A new transaction's category. An existing one's is the classification
+  /// card's, applied at once: Save never writes it.
   int? _categoryId;
-  bool _createMerchantRule = false;
   bool _saving = false;
 
   /// Whether the account's balances are computed — asked of the ledger
@@ -80,6 +107,15 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
   /// until the answer has loaded, and for the accounts whose balances the
   /// ledger leaves as they are.
   bool _balanceComputed = false;
+
+  /// The classification card's context (see [loadClassificationContext]), for
+  /// the category and the ledger role the row had when it was loaded
+  /// ([_classifiedFor]): loaded again once either changes. What went wrong
+  /// when it could not be loaded.
+  ClassificationContext? _classification;
+  Object? _classificationError;
+  ({int? categoryId, LedgerRole? role})? _classifiedFor;
+  bool _classificationLoaded = false;
 
   bool get _isEditing => widget.transaction != null;
 
@@ -104,8 +140,14 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
     _currencyCtrl = TextEditingController(text: tx?.currency ?? widget.account.currency);
     _status = tx?.status ?? TransactionStatus.settled;
     _categoryId = tx?.categoryId;
-    _loadSimilarCount();
     _loadBalanceSetting();
+    if (tx != null) {
+      // The card's context follows the row: loaded for it as opened, again
+      // once its category or its ledger role changes.
+      _classifyFor(tx, null);
+      ref.listenManual(allTransactionsProvider, (_, _) => _reclassify());
+      ref.listenManual(ledgerResolutionProvider, (_, _) => _reclassify());
+    }
   }
 
   @override
@@ -118,28 +160,87 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
     super.dispose();
   }
 
-  LedgerRole? get _ledgerRole {
-    final tx = widget.transaction;
-    if (tx == null) return null;
-    return ref.watch(ledgerRolesProvider).value?[tx.id];
+  /// The transaction as it is now: what was applied here (a category, an
+  /// assignment) shows at once. The one the screen was opened with until the
+  /// ledger has loaded.
+  Transaction _liveTransaction(List<Transaction>? ledger) {
+    final opened = widget.transaction!;
+    return ledger?.where((t) => t.id == opened.id).firstOrNull ?? opened;
+  }
+
+  void _reclassify() {
+    final tx = _liveTransaction(ref.read(allTransactionsProvider).value);
+    _classifyFor(tx, ref.read(ledgerResolutionProvider).value?.roles[tx.id]);
+  }
+
+  /// Loads the classification card's context for [tx] unless it was loaded
+  /// for its category and its ledger [role] already.
+  void _classifyFor(Transaction tx, LedgerRole? role) {
+    final key = (categoryId: tx.categoryId, role: role);
+    if (key == _classifiedFor) return;
+    _classifiedFor = key;
+    void loaded(ClassificationContext? c, Object? error) {
+      if (!mounted || _classifiedFor != key) return;
+      setState(() {
+        _classification = c;
+        _classificationError = error;
+        _classificationLoaded = true;
+      });
+    }
+
+    loadClassificationContext(ref, tx.id).then(
+      (c) => loaded(c, null),
+      onError: (Object e) {
+        _log.warning('classification context of transaction ${tx.id}: $e');
+        loaded(null, e);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appStringsProvider);
+    final Widget body;
+    if (_isEditing) {
+      final tx = _liveTransaction(ref.watch(allTransactionsProvider).value);
+      // How the whole ledger explains the row, as its ledger row reads it:
+      // why it takes no category, which actions it takes, what accounts for
+      // it. Null until it has loaded.
+      final resolution = ref.watch(ledgerResolutionProvider).value;
+      final role = resolution?.roles[tx.id];
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ..._fields(s),
+          const Divider(height: 48),
+          _category(tx, role, s),
+          const SizedBox(height: 16),
+          TransactionActionButtons(
+            actions: transactionActionsFor(tx, role),
+            s: s,
+            onPressed: (a) => runTransactionAction(context, ref, tx, a),
+          ),
+          if (resolution?.adjustmentEvents[tx.id] case final eventId?)
+            ListTile(
+              key: const Key('txAccountedBy'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.link),
+              title: Text(resolution!.adjustmentLabels[tx.id] ?? ''),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EventDetailScreen(eventId: eventId))),
+            ),
+          // The refunds linked to it, either side.
+          RefundLinksSection.transaction(tx.id),
+          if (widget.transaction!.rawMetadata != null) ...[const SizedBox(height: 12), RawImportDataPanel(widget.transaction!.rawMetadata!)],
+        ],
+      );
+    } else {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _fields(s));
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(_isEditing ? s.editTransactionTitle : s.newTransactionTitle),
         actions: [
-          // An inflow pays expenses back, unless the ledger explains it
-          // otherwise (a transfer, a no-op, an adjustment, a cancelled row).
-          if (_isEditing && widget.transaction!.amount > 0 && (_ledgerRole == null || _ledgerRole == LedgerRole.refund))
-            IconButton(
-              key: const Key('txMarkAsRefund'),
-              icon: const Icon(Icons.replay),
-              tooltip: s.markAsRefundMenu,
-              onPressed: () => openRefundPicker(context, ref, RefundSource.transaction(widget.transaction!.id)),
-            ),
           if (_isEditing)
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -148,166 +249,56 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
             ),
         ],
       ),
+      // One scroll view, every field built: Save validates them all, even
+      // the ones scrolled out of sight.
       body: Form(
         key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+        child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: body),
+      ),
+    );
+  }
+
+  /// The row's classification card, the wizard's; or, for a row the ledger
+  /// explains ([role]), the row and why it takes no category.
+  Widget _category(Transaction tx, LedgerRole? role, AppStrings s) {
+    final c = _classification;
+    if (!_classificationLoaded) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (c != null && role == null) {
+      return TransactionClassifyCard(
+        // A new card, its inputs reset, once the category changed.
+        key: ValueKey(('classify', tx.id, c.rows.first.categoryId)),
+        group: c.group,
+        samples: c.rows,
+        accountId: tx.accountId,
+      );
+    }
+    final error = _classificationError;
+    final why = error != null
+        ? s.error(error)
+        : role == null
+        ? s.transactionNotClassifiable
+        : s.notCategorizableBecause(s.ledgerRoleName(role));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Date picker
-            DateFormField(
-              date: _selectedDate,
-              onPicked: (picked) => setState(() => _selectedDate = picked),
-            ),
-            const SizedBox(height: 12),
-
-            // Amount
-            TextFormField(
-              controller: _amountCtrl,
-              decoration: InputDecoration(
-                labelText: '${s.amount} *',
-                border: const OutlineInputBorder(),
-                // An example the locale parser reads back: "-123,45" in it_IT.
-                hintText: fmt.amountFormat(locale).format(-123.45),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-              textInputAction: TextInputAction.next,
-              validator: (v) => requiredNumberError(v, s, locale: locale),
-            ),
-            const SizedBox(height: 12),
-
-            // Description
-            TextFormField(
-              controller: _descCtrl,
-              decoration: InputDecoration(
-                labelText: s.description,
-                border: const OutlineInputBorder(),
-              ),
-              textInputAction: TextInputAction.next,
-              maxLines: 1,
-            ),
-            const SizedBox(height: 12),
-
-            // Full description
-            TextFormField(
-              controller: _descFullCtrl,
-              decoration: InputDecoration(
-                labelText: s.fullDescription,
-                border: const OutlineInputBorder(),
-              ),
-              textInputAction: TextInputAction.next,
-              maxLines: 3,
-            ),
-            const SizedBox(height: 12),
-
-            // Balance after: typed, unless the account's balance setting
-            // computes it (see _balanceComputed) — then it is a read-only
-            // position figure, masked in privacy mode.
-            if (_balanceComputed)
-              InputDecorator(
-                decoration: InputDecoration(
-                  labelText: s.balanceAfter,
-                  border: const OutlineInputBorder(),
-                  helperText: s.balanceAfterComputedHint,
-                  helperMaxLines: 2,
-                ),
-                baseStyle: Theme.of(context).textTheme.bodyLarge,
-                isEmpty: widget.transaction?.balanceAfter == null,
-                child: PrivacyText(
-                  widget.transaction?.balanceAfter == null ? '' : fmt.amountFormat(locale).format(widget.transaction!.balanceAfter!),
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-              )
-            else
-              TextFormField(
-                controller: _balanceCtrl,
-                decoration: InputDecoration(
-                  labelText: s.balanceAfter,
-                  border: const OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                textInputAction: TextInputAction.done,
-                // Optional, but a typed balance the locale cannot read must be
-                // flagged, not silently dropped on save.
-                validator: (v) => fmt.readOptionalNumber(v ?? '', locale: locale).invalid ? s.invalidNumber : null,
-              ),
-            const SizedBox(height: 12),
-
-            // Currency + Status row
+            TransactionHeader.of(tx),
+            const Divider(height: 24),
             Row(
+              key: const Key('notCategorizableNote'),
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _currencyCtrl,
-                    decoration: InputDecoration(
-                      labelText: s.currency,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ),
+                const Icon(Icons.info_outline),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<TransactionStatus>(
-                    initialValue: _status,
-                    decoration: InputDecoration(
-                      labelText: s.statusLabel,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: TransactionStatus.values
-                        .map((status) => DropdownMenuItem(value: status, child: Text(s.transactionStatusName(status))))
-                        .toList(),
-                    onChanged: (v) => setState(() => _status = v!),
-                  ),
-                ),
+                Expanded(child: Text(why)),
               ],
-            ),
-            const SizedBox(height: 12),
-
-            // Category (+ optional merchant rule so future classifier runs
-            // reproduce this choice for the same counterparty). Rows the
-            // ledger explains structurally are not categorizable.
-            if (_ledgerRole != null)
-              ListTile(
-                key: const Key('notCategorizableNote'),
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.info_outline),
-                title: Text(s.notCategorizableBecause(s.ledgerRoleName(_ledgerRole!))),
-              )
-            else
-              CategoryField(
-                value: _categoryId,
-                onChanged: (v) => setState(() {
-                  _categoryId = v;
-                  if (v == null) _createMerchantRule = false;
-                }),
-                helperText: _merchantHelper(s),
-              ),
-            if (_ledgerRole == null && _categoryId != null && _isEditing && widget.transaction!.merchantKey != null)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                dense: true,
-                value: _createMerchantRule,
-                onChanged: (v) => setState(() => _createMerchantRule = v ?? false),
-                title: Text(s.createRuleForMerchant),
-                subtitle: Text(
-                  s.createRuleForMerchantHint(
-                    widget.transaction!.counterparty ?? widget.transaction!.merchantKey!,
-                    _similarCount,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 12),
-
-            // The refunds linked to it, either side.
-            if (_isEditing) RefundLinksSection.transaction(widget.transaction!.id),
-
-            // Raw metadata (read-only if imported)
-            if (_isEditing && widget.transaction!.rawMetadata != null) RawImportDataPanel(widget.transaction!.rawMetadata!),
-
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _saving ? null : _save,
-              child: Text(_isEditing ? s.saveChanges : s.createTransaction),
             ),
           ],
         ),
@@ -315,24 +306,129 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
     );
   }
 
-  /// Helper line under the category field: recognized merchant + entry kind.
-  String? _merchantHelper(AppStrings s) {
-    final tx = widget.transaction;
-    if (tx == null) return null;
-    final parts = <String>[];
-    if (tx.counterparty != null) parts.add('${s.merchant}: ${tx.counterparty}');
-    if (tx.entryKind != null && tx.entryKind != BankEntryKind.unknown) parts.add(s.entryKindName(tx.entryKind!));
-    return parts.isEmpty ? null : parts.join(' · ');
-  }
+  /// The fields, then Save (Create for a new transaction).
+  List<Widget> _fields(AppStrings s) => [
+    // Date picker
+    DateFormField(
+      date: _selectedDate,
+      onPicked: (picked) => setState(() => _selectedDate = picked),
+    ),
+    const SizedBox(height: 12),
 
-  int _similarCount = 0;
+    // Amount
+    TextFormField(
+      controller: _amountCtrl,
+      decoration: InputDecoration(
+        labelText: '${s.amount} *',
+        border: const OutlineInputBorder(),
+        // An example the locale parser reads back: "-123,45" in it_IT.
+        hintText: fmt.amountFormat(locale).format(-123.45),
+      ),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+      textInputAction: TextInputAction.next,
+      validator: (v) => requiredNumberError(v, s, locale: locale),
+    ),
+    const SizedBox(height: 12),
 
-  Future<void> _loadSimilarCount() async {
-    final key = widget.transaction?.merchantKey;
-    if (key == null) return;
-    final ids = await ref.read(transactionClassifierServiceProvider).uncategorizedIdsOf(key);
-    if (mounted) setState(() => _similarCount = ids.where((id) => id != widget.transaction!.id).length);
-  }
+    // Description
+    TextFormField(
+      controller: _descCtrl,
+      decoration: InputDecoration(
+        labelText: s.description,
+        border: const OutlineInputBorder(),
+      ),
+      textInputAction: TextInputAction.next,
+      maxLines: 1,
+    ),
+    const SizedBox(height: 12),
+
+    // Full description
+    TextFormField(
+      controller: _descFullCtrl,
+      decoration: InputDecoration(
+        labelText: s.fullDescription,
+        border: const OutlineInputBorder(),
+      ),
+      textInputAction: TextInputAction.next,
+      maxLines: 3,
+    ),
+    const SizedBox(height: 12),
+
+    // Balance after: typed, unless the account's balance setting computes it
+    // (see _balanceComputed) — then it is a read-only position figure, masked
+    // in privacy mode.
+    if (_balanceComputed)
+      InputDecorator(
+        decoration: InputDecoration(
+          labelText: s.balanceAfter,
+          border: const OutlineInputBorder(),
+          helperText: s.balanceAfterComputedHint,
+          helperMaxLines: 2,
+        ),
+        baseStyle: Theme.of(context).textTheme.bodyLarge,
+        isEmpty: widget.transaction?.balanceAfter == null,
+        child: PrivacyText(
+          widget.transaction?.balanceAfter == null ? '' : fmt.amountFormat(locale).format(widget.transaction!.balanceAfter!),
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+      )
+    else
+      TextFormField(
+        controller: _balanceCtrl,
+        decoration: InputDecoration(
+          labelText: s.balanceAfter,
+          border: const OutlineInputBorder(),
+        ),
+        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+        textInputAction: TextInputAction.done,
+        // Optional, but a typed balance the locale cannot read must be
+        // flagged, not silently dropped on save.
+        validator: (v) => fmt.readOptionalNumber(v ?? '', locale: locale).invalid ? s.invalidNumber : null,
+      ),
+    const SizedBox(height: 12),
+
+    // Currency + Status row
+    Row(
+      children: [
+        Expanded(
+          child: TextFormField(
+            controller: _currencyCtrl,
+            decoration: InputDecoration(
+              labelText: s.currency,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: DropdownButtonFormField<TransactionStatus>(
+            initialValue: _status,
+            decoration: InputDecoration(
+              labelText: s.statusLabel,
+              border: const OutlineInputBorder(),
+            ),
+            items: TransactionStatus.values
+                .map((status) => DropdownMenuItem(value: status, child: Text(s.transactionStatusName(status))))
+                .toList(),
+            onChanged: (v) => setState(() => _status = v!),
+          ),
+        ),
+      ],
+    ),
+
+    // A new transaction's category: there is no row yet for a rule to learn
+    // from, its classification card comes once it is saved.
+    if (!_isEditing) ...[
+      const SizedBox(height: 12),
+      CategoryField(value: _categoryId, onChanged: (v) => setState(() => _categoryId = v)),
+    ],
+
+    const SizedBox(height: 24),
+    FilledButton(
+      onPressed: _saving ? null : _save,
+      child: Text(_isEditing ? s.saveChanges : s.createTransaction),
+    ),
+  ];
 
   /// Reads whether the account's balances are computed (see [_balanceComputed]).
   Future<void> _loadBalanceSetting() async {
@@ -369,6 +465,8 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
         // import dedup: see editedDates.
         final dates = editedDates(edited: _selectedDate, valueDate: tx.valueDate, bookingDate: tx.operationDate);
         _log.info('saving transaction id=${tx.id}');
+        // No category: the classification card applied it already, and a
+        // value read when the screen opened would undo that.
         await svc.update(
           tx.id,
           TransactionsCompanion(
@@ -380,17 +478,8 @@ class _TransactionEditScreenState extends ConsumerState<TransactionEditScreen> {
             balanceAfter: _balanceComputed ? const drift.Value.absent() : drift.Value(balance),
             currency: drift.Value(_currencyCtrl.text),
             status: drift.Value(_status),
-            categoryId: drift.Value(_categoryId),
           ),
         );
-        if (_createMerchantRule && _categoryId != null && tx.merchantKey != null) {
-          // The rule decides this row from now on, ahead of older rules:
-          // re-applying the rules keeps what was chosen here.
-          await ref
-              .read(ruleServiceProvider)
-              .learnFrom(RuleInput.of(tx), matchType: RuleMatchType.merchantKey, pattern: tx.merchantKey!, categoryId: _categoryId!);
-          ref.read(rulesDirtyProvider.notifier).state = true;
-        }
       } else {
         _log.info('creating transaction for account=${widget.account.id}');
         await svc.create(

@@ -2018,8 +2018,7 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
 
 /// The spending rows a filter keeps, newest day first: a card naming the
 /// filter, how many rows it keeps and Clear; then each day under its date and
-/// its total, its rows on a card. A transaction opens its classification
-/// card.
+/// its total, its rows on a card. A transaction opens in its editor.
 class _FilteredRows extends ConsumerWidget {
   final _SpendFilter filter;
   final List<SpendingEntry> entries;
@@ -2098,7 +2097,7 @@ class _FilteredRows extends ConsumerWidget {
         subtitle: repeats ? categoryLabelFor(t.categoryId, byId, s) : t.description,
         amount: -e.amount,
         share: null,
-        onTap: () => showTransactionClassifySheet(context, tx: t, title: s.classifyTransaction, accountId: t.accountId),
+        onTap: () => openTransactionEditor(context, ref, t),
       );
     }
 

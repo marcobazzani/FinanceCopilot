@@ -300,7 +300,7 @@ class _CategoryPickerSheetState extends ConsumerState<_CategoryPickerSheet> {
 }
 
 /// Read-only form-field-looking row that opens [showCategoryPicker] on tap.
-/// Used by the transaction edit screen.
+/// Used by the rule dialog and a new transaction's form.
 class CategoryField extends ConsumerWidget {
   final int? value;
   final ValueChanged<int?> onChanged;

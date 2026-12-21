@@ -1,6 +1,7 @@
 // Sankey drill-down → classification: tapping a transaction in a node's list
-// shows the wizard's own card inside the same sheet (no dialog on top),
-// applying re-classifies and returns to the list, which follows the ledger.
+// opens it in its editor over the sheet, on the wizard's own card (no dialog
+// on top); applying re-classifies, and Back returns to the list, which
+// follows the ledger.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import 'package:finance_copilot/services/classification/transaction_classifier_s
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
 import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show CashFlowSankeyCard;
+import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
 
 void main() {
   late AppDatabase db;
@@ -107,7 +109,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  testWidgets('tapping a transaction shows the wizard card in the same sheet; Skip goes back to the list', (tester) async {
+  testWidgets('tapping a transaction opens its editor over the sheet, on the wizard card; Back goes back to the list', (tester) async {
     await tx('Esselunga', -20, DateTime(2024, 3, 1), categoryId: groceries);
     await pump(tester);
     await tester.tap(find.byKey(ValueKey('sankeyNode:out:$groceries')));
@@ -119,9 +121,9 @@ void main() {
     expect(find.byKey(const Key('wizardCounterparty')), findsOneWidget);
     expect(find.byKey(const Key('wizardApply')), findsOneWidget);
     expect(find.byType(Dialog), findsNothing, reason: 'no popup over the sheet');
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(TransactionEditScreen), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('wizardSkip')));
+    await tester.pageBack();
     await settle(tester);
     expect(find.byType(TransactionClassifyCard), findsNothing);
     expect(find.textContaining('(1)'), findsOneWidget, reason: 'back on the node list');
@@ -145,6 +147,8 @@ void main() {
     await tester.tap(find.byKey(ValueKey('recentCat_$restaurants')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('wizardApply')));
+    await settle(tester);
+    await tester.pageBack();
     await settle(tester);
 
     Future<int?> cat(int id) async => (await (db.select(db.transactions)..where((t) => t.id.equals(id))).getSingle()).categoryId;

@@ -62,7 +62,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     // The test font draws every glyph a full em wide: at 1.0 the row menu's
-    // "Mark as adjustment" entry overflows the 280-px popup menu.
+    // "Assign to a credit line…" entry overflows the 280-px popup menu.
     tester.platformDispatcher.textScaleFactorTestValue = 0.8;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final screen = AccountDetailScreen(account: account);
@@ -141,7 +141,9 @@ void main() {
     }
   });
 
-  testWidgets('mark as adjustment: the amount is masked in the confirmation and in the duplicate warning, the words are not', (tester) async {
+  testWidgets('assign to a credit line: the amount is masked in the confirmation and in the duplicate warning, the words are not', (
+    tester,
+  ) async {
     await ExtraordinaryEventService(db).create(
       name: 'Bonus',
       direction: EventDirection.inflow,
@@ -149,6 +151,7 @@ void main() {
       totalAmount: 5000,
       currency: 'EUR',
       eventDate: DateTime(2026, 1, 5),
+      isEphemeral: true,
     );
     await pumpAccount(tester);
     // In the app the shell keeps the events stream listened (dashboard charts,
@@ -162,22 +165,27 @@ void main() {
       Finder inDialog(String text) => find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(text));
 
       Future<void> flagOutflow() async {
-        await tester.tap(find.byTooltip('Mark as adjustment'));
+        final outflow = find.ancestor(of: find.text('Row 12'), matching: find.byType(ListTile)).first;
+        await tester.tap(find.descendant(of: outflow, matching: find.byTooltip('Actions')));
         await settle(tester);
-        await tester.tap(find.text('Mark as adjustment').last);
+        await tester.tap(find.text('Assign to a credit line…').last);
         await settle(tester);
       }
 
       await flagOutflow();
       expect(inDialog('120.50'), findsOneWidget);
       expect(masked(inDialog('120.50')), isTrue, reason: 'the adjustment amount is position size');
-      expect(masked(inDialog('adjustment will be added to the selected inflow')), isFalse, reason: 'the explanation stays readable');
-      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      expect(
+        masked(inDialog('outflow will be recorded as a drawdown of the chosen credit line')),
+        isFalse,
+        reason: 'the explanation stays readable',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
       await settle(tester);
 
       // Same day, same amount again: the duplicate warning quotes the amount.
       await flagOutflow();
-      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
       await settle(tester);
       expect(find.text('Adjustment already exists'), findsOneWidget);
       expect(inDialog('120.50'), findsOneWidget);

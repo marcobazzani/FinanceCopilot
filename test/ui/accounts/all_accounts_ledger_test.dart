@@ -95,7 +95,7 @@ void main() {
     await tx(main, DateTime(2026, 1, 20), 500, 'Salary');
     await pump(tester, allAccounts());
     try {
-      await tester.tap(find.byTooltip(s.flagAsIncomeTooltip).first);
+      await tester.tap(find.byTooltip(s.transactionActionsTooltip).first);
       await settle(tester);
       expect(find.text(s.flagAsIncomeTooltip), findsOneWidget);
       expect(find.text(s.spreadSpendingMenu), findsNothing, reason: 'spreading is for spending');
@@ -104,13 +104,13 @@ void main() {
     }
   });
 
-  testWidgets('the row menu of a spending offers adjustment and spreading; spreading opens the event form', (tester) async {
+  testWidgets('the row menu of a spending offers a credit line and spreading; spreading opens the event form', (tester) async {
     await tx(savings, DateTime(2026, 1, 10), -40, 'Shop');
     await pump(tester, allAccounts());
     try {
-      await tester.tap(find.byTooltip(s.flagAsAdjustmentTooltip).first);
+      await tester.tap(find.byTooltip(s.transactionActionsTooltip).first);
       await settle(tester);
-      expect(find.text(s.flagAsAdjustmentTooltip), findsOneWidget);
+      expect(find.text(s.assignToCreditLineMenu), findsOneWidget);
       await tester.tap(find.text(s.spreadSpendingMenu).last);
       await settle(tester);
       expect(find.byType(EventEditScreen), findsOneWidget);

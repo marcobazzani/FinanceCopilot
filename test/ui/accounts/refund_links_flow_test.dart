@@ -23,6 +23,7 @@ import 'package:finance_copilot/services/domain/income_service.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart';
 import 'package:finance_copilot/ui/screens/accounts/income_screen.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_actions.dart';
 import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
 
@@ -148,7 +149,7 @@ void main() {
   }
 
   Future<void> markAsRefund(WidgetTester tester, String desc) async {
-    await tap(tester, find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<String>)));
+    await tap(tester, find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<TransactionAction>)));
     await tap(tester, find.byKey(const Key('markAsRefund')));
   }
 
@@ -217,7 +218,7 @@ void main() {
       expect(find.byKey(ValueKey('txCategory:$train')), findsOneWidget);
       // An expense paid back can still be marked as an adjustment or spread:
       // an event can account for it as well (a credit line's drawdown).
-      Finder menuOf(String desc) => find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<String>));
+      Finder menuOf(String desc) => find.descendant(of: row(desc), matching: find.byType(PopupMenuButton<TransactionAction>));
       for (final desc in ['Groceries', 'Shoes', 'Train', 'Shoes returned']) {
         expect(menuOf(desc), findsOneWidget, reason: desc);
       }
@@ -242,7 +243,7 @@ void main() {
 
       // In its account the transfer leg is a row of its own: its menu has no refund.
       await pump(tester, AccountDetailScreen(account: await account(revolut)));
-      await tap(tester, find.descendant(of: row('From Fineco'), matching: find.byType(PopupMenuButton<String>)));
+      await tap(tester, find.descendant(of: row('From Fineco'), matching: find.byType(PopupMenuButton<TransactionAction>)));
       expect(find.text(s.flagAsIncomeTooltip), findsWidgets, reason: 'the menu is open');
       expect(find.byKey(const Key('markAsRefund')), findsNothing);
     } finally {

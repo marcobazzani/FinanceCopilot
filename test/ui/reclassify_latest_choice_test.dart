@@ -18,9 +18,7 @@ import 'package:finance_copilot/services/classification/rule_service.dart';
 import 'package:finance_copilot/services/classification/transaction_classifier_service.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/classification/classification_wizard_screen.dart';
-import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
 import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
-import 'package:finance_copilot/ui/widgets/category_ui.dart';
 
 void main() {
   late AppDatabase db;
@@ -88,6 +86,8 @@ void main() {
   }
 
   Future<void> pickCategory(WidgetTester tester, String name) async {
+    await tester.ensureVisible(find.byKey(const Key('wizardPickCategory')));
+    await settle(tester);
     await tester.tap(find.byKey(const Key('wizardPickCategory')));
     await settle(tester);
     await tester.enterText(find.byKey(const Key('categoryPickerSearch')), name);
@@ -112,9 +112,9 @@ void main() {
     await tester.pumpWidget(
       scope(
         Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showTransactionClassifySheet(context, tx: a, title: 'Classify'),
+          body: Consumer(
+            builder: (context, ref, _) => TextButton(
+              onPressed: () => openTransactionEditor(context, ref, a),
               child: const Text('open'),
             ),
           ),
@@ -210,7 +210,7 @@ void main() {
     });
   });
 
-  testWidgets('the edit screen\'s merchant rule goes before an older rule of the merchant', (tester) async {
+  testWidgets('the editor\'s merchant rule decides the row ahead of an older rule of the merchant', (tester) async {
     final t = await tx('Esselunga', -20, categoryId: restaurants);
     final old = await rules.create(
       matchType: RuleMatchType.merchantKey,
@@ -221,29 +221,14 @@ void main() {
     await tester.pumpWidget(scope(TransactionEditScreen(transaction: t, account: account)));
     await settle(tester);
     try {
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await settle(tester);
-      await tester.tap(find.byType(CategoryField));
-      await settle(tester);
-      await tester.enterText(find.byKey(const Key('categoryPickerSearch')), 'Grocer');
-      await settle(tester);
-      await tester.tap(find.text('Groceries').last);
-      await settle(tester);
-      await tester.tap(find.byType(CheckboxListTile));
-      await settle(tester);
-      for (var i = 0; i < 8 && find.text('Save Changes').evaluate().isEmpty; i++) {
-        await tester.drag(find.byType(ListView), const Offset(0, -300));
-        await settle(tester);
-      }
-      await tester.ensureVisible(find.text('Save Changes'));
-      await settle(tester);
-      await tester.tap(find.text('Save Changes'));
-      await settle(tester);
+      await pickCategory(tester, 'Groceries');
+      await apply(tester);
 
-      final ids = await order();
-      expect(ids, hasLength(2));
-      expect(ids.last, old);
-      expect((await rules.getById(ids.first))!.categoryId, groceries);
+      // The older rule matches exactly the same rows: it takes the category
+      // chosen, no second rule behind or ahead of it.
+      expect(await order(), [old]);
+      expect((await rules.getById(old))!.categoryId, groceries);
+      expect(await categoryOf(t), groceries);
       await TransactionClassifierService(db).reapplyAll();
       expect(await categoryOf(t), groceries);
     } finally {

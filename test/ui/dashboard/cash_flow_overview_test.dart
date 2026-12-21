@@ -16,6 +16,8 @@ import 'package:finance_copilot/l10n/app_strings.dart';
 import 'package:finance_copilot/ui/widgets/privacy_text.dart' show PrivacySentence;
 import 'package:finance_copilot/services/domain/extraordinary_event_service.dart';
 import 'package:finance_copilot/ui/screens/classification/categories_rules_screen.dart';
+import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
 
 import 'dashboard_harness.dart';
@@ -1239,7 +1241,8 @@ void main() {
         await tap(tester, find.byKey(Key('cfSpendingCategory:$groceries')), scroll: true);
         await tap(tester, find.byKey(const Key('cfSpendingMerchant:CONAD')), scroll: true);
         await tap(tester, find.byKey(Key('cfFilterTx:$conad')), scroll: true);
-        expect(find.text(s.classifyTransaction), findsOneWidget);
+        expect(find.byType(TransactionEditScreen), findsOneWidget);
+        expect(find.byType(TransactionClassifyCard), findsOneWidget);
       } finally {
         await h.unmount(tester);
       }

@@ -488,16 +488,16 @@ typedef SheetRow = ({String key, String title, DateTime day, double amount});
 /// sheet's `extrasCurrency`).
 typedef SheetGroup = ({String key, String title, String note, double amount, List<int> ids, List<SheetRow> extras});
 
-/// A list of transactions, biggest first, in a sheet; tapping one swaps the
-/// list for the classification wizard's card in the same sheet (no dialog
-/// over the sheet). [ids] are the rows to list; when it changes (e.g. a row
-/// re-classified out of a Sankey node) the list follows. With [offsets] (the
-/// spending figures' links), a row shows what those figures count of it: an
-/// expense net of its refunds, a refund for what is left of it. Without, the
-/// amounts the rows moved, as an account's balance moved by them. [extras]
-/// are rows the same figure counts that are no transaction (a payslip's
-/// refund), in [extrasCurrency], listed among them. With [groups], the sheet
-/// lists each group under its heading instead, following it as it changes.
+/// A list of transactions, biggest first, in a sheet; tapping one opens it in
+/// its editor, over the sheet. [ids] are the rows to list; when it changes
+/// (e.g. a row re-classified out of a Sankey node) the list follows. With
+/// [offsets] (the spending figures' links), a row shows what those figures
+/// count of it: an expense net of its refunds, a refund for what is left of
+/// it. Without, the amounts the rows moved, as an account's balance moved by
+/// them. [extras] are rows the same figure counts that are no transaction (a
+/// payslip's refund), in [extrasCurrency], listed among them. With [groups],
+/// the sheet lists each group under its heading instead, following it as it
+/// changes.
 Future<void> showTransactionsSheet(
   BuildContext context, {
   required ValueListenable<List<int>> ids,
@@ -527,10 +527,9 @@ Future<void> showTransactionsSheet(
   ),
 );
 
-/// A node's transactions, biggest first; tapping one swaps the list for the
-/// classification wizard's card in the same sheet (no dialog over the
-/// sheet). Back / Skip / Apply return to the list, which follows the ledger.
-class _NodeTransactionsSheet extends ConsumerStatefulWidget {
+/// A node's transactions, biggest first; tapping one opens it in its editor,
+/// over the sheet. Back returns to the list, which follows the ledger.
+class _NodeTransactionsSheet extends ConsumerWidget {
   final ValueListenable<List<int>> ids;
   final ValueListenable<OffsetResolution>? offsets;
   final List<SheetRow> extras;
@@ -551,46 +550,15 @@ class _NodeTransactionsSheet extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_NodeTransactionsSheet> createState() => _NodeTransactionsSheetState();
-}
-
-class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> {
-  ClassificationContext? _classifying;
-  int? _loadingId;
-
-  Future<void> _open(Transaction t) async {
-    setState(() => _loadingId = t.id);
-    final ctx = await loadClassificationContext(ref, t.id);
-    if (!mounted) return;
-    setState(() {
-      _loadingId = null;
-      _classifying = ctx;
-    });
-  }
-
-  void _back() => setState(() => _classifying = null);
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final c = _classifying;
-    if (c != null) {
-      return TransactionClassifyPane(
-        target: c,
-        title: widget.title,
-        leading: IconButton(key: const Key('sankeySheetBack'), icon: const Icon(Icons.arrow_back), onPressed: _back),
-        onDone: _back,
-        controller: widget.controller,
-      );
-    }
-
     final txs = ref.watch(allTransactionsProvider).value ?? const <Transaction>[];
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.ids, ?widget.offsets, ?widget.groups]),
+      listenable: Listenable.merge([ids, ?offsets, ?groups]),
       builder: (context, _) {
         // What each row counts: an expense net of the refunds linked to it, a
         // refund for what is left of it — as every node counts them.
-        final offsets = widget.offsets?.value ?? OffsetResolution.empty;
+        final offsets = this.offsets?.value ?? OffsetResolution.empty;
         double counted(Transaction t) => t.amount < 0 ? offsets.netOf(t) : offsets.residualOf(t);
         final byId = {for (final t in txs) t.id: t};
         // Exactly the rows asked for, with the extras, biggest first (|amount|
@@ -607,14 +575,14 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
               return d != 0 ? d : a.id.compareTo(b.id);
             });
         // A group's heading, then its rows; without groups, the rows alone.
-        final groups = widget.groups?.value;
+        final groups = this.groups?.value;
         final items = <Object>[
-          if (groups == null) ...rowsOf(widget.ids.value, widget.extras) else for (final g in groups) ...[g, ...rowsOf(g.ids, g.extras)],
+          if (groups == null) ...rowsOf(ids.value, extras) else for (final g in groups) ...[g, ...rowsOf(g.ids, g.extras)],
         ];
         final count = items.where((i) => i is! SheetGroup).length;
-        final dateFmt = fmt.shortDateFormat(widget.locale);
-        final amtFmt = fmt.amountFormat(widget.locale);
-        final money = fmt.currencyFormat(widget.locale, currencySymbol(widget.extrasCurrency));
+        final dateFmt = fmt.shortDateFormat(locale);
+        final amtFmt = fmt.amountFormat(locale);
+        final money = fmt.currencyFormat(locale, currencySymbol(extrasCurrency));
         final s = ref.watch(appStringsProvider);
         // The row's own amount, when its refunds make it count less.
         Widget subtitle(Transaction t) {
@@ -632,11 +600,11 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('${widget.title} ($count)', style: theme.textTheme.titleMedium),
+              child: Text('$title ($count)', style: theme.textTheme.titleMedium),
             ),
             Expanded(
               child: ListView.builder(
-                controller: widget.controller,
+                controller: controller,
                 itemCount: items.length,
                 itemBuilder: (_, i) {
                   final item = items[i];
@@ -659,7 +627,7 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
                       dense: true,
                       title: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(dateFmt.format(e.day)),
-                      trailing: PrivacyText('${amtFmt.format(e.amount)} ${widget.extrasCurrency}'),
+                      trailing: PrivacyText('${amtFmt.format(e.amount)} $extrasCurrency'),
                     );
                   }
                   return ListTile(
@@ -667,10 +635,8 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
                     dense: true,
                     title: Text(t.description, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: subtitle(t),
-                    trailing: _loadingId == t.id
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : PrivacyText('${amtFmt.format(counted(t))} ${t.currency}'),
-                    onTap: _loadingId == null ? () => _open(t) : null,
+                    trailing: PrivacyText('${amtFmt.format(counted(t))} ${t.currency}'),
+                    onTap: () => openTransactionEditor(context, ref, t),
                   );
                 },
               ),

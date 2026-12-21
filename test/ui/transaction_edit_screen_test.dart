@@ -22,7 +22,6 @@ import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/providers.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart';
-import 'package:finance_copilot/ui/widgets/category_ui.dart';
 
 /// Opens [screen] on a push once the locale is loaded, as in the app (the
 /// shell watches it): the screen reads the locale once in initState.
@@ -140,11 +139,13 @@ void main() {
       final groceries = (await (db.select(db.categories)..where((c) => c.key.equals('groceries'))).getSingle()).id;
       await open(tester, tx: tx);
       try {
-        await tester.tap(find.byType(CategoryField));
+        await tester.tap(find.byKey(const Key('wizardPickCategory')));
         await settle(tester);
         await tester.enterText(find.byKey(const Key('categoryPickerSearch')), 'Grocer');
         await settle(tester);
         await tester.tap(find.text('Groceries').last);
+        await settle(tester);
+        await tester.tap(find.byKey(const Key('wizardApply')));
         await settle(tester);
         await tapSave(tester);
 

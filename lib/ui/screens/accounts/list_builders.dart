@@ -229,13 +229,14 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
     final Widget leading;
     final Widget? categoryLine;
     if (takesCategory == true) {
-      // The category's badge, or the "uncategorized" one: tap to classify.
-      // While picking expenses for a refund a tap picks the row instead.
+      // The category's badge, or the "uncategorized" one: tap to classify,
+      // in the transaction's editor. While picking expenses for a refund a
+      // tap picks the row instead.
       leading = CategoryAvatar(
         key: ValueKey('txCategory:${tx.id}'),
         category: category,
         tooltip: _picking ? null : s.classifyTransaction,
-        onTap: _picking ? null : () => showTransactionClassifySheet(context, tx: tx, title: s.classifyTransaction, accountId: tx.accountId),
+        onTap: _picking ? null : () => openTransactionEditor(this.context, ref, tx),
       );
       categoryLine = category == null ? categoryText(s.uncategorized, muted: true) : categoryText(categoryLabel(category, s));
     } else if (takesCategory == null && category != null) {
@@ -362,72 +363,18 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
               decoration: isCancelled ? TextDecoration.lineThrough : null,
             ),
           ),
+          // The transaction editor's actions, one tap away.
           if (!_picking) ...[
             const SizedBox(width: 4),
-            PopupMenuButton<String>(
-              iconSize: 18,
-              padding: EdgeInsets.zero,
-              tooltip: isPositive ? s.flagAsIncomeTooltip : s.flagAsAdjustmentTooltip,
-              itemBuilder: (_) => [
-                if (isPositive) ...[
-                  PopupMenuItem(
-                    value: 'flag_income',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.label_important_outline, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.flagAsIncomeTooltip)),
-                      ],
-                    ),
-                  ),
-                  // An inflow the ledger explains otherwise (a transfer, a
-                  // no-op, an adjustment, a cancelled row) pays nothing back.
-                  if (role == null || role == LedgerRole.refund)
-                    PopupMenuItem(
-                      key: const Key('markAsRefund'),
-                      value: 'mark_refund',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.replay, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(s.markAsRefundMenu)),
-                        ],
-                      ),
-                    ),
-                ] else ...[
-                  PopupMenuItem(
-                    value: 'flag_adjustment',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.compare_arrows, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.flagAsAdjustmentTooltip)),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'spread_spending',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.timeline, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(s.spreadSpendingMenu)),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-              onSelected: (v) {
-                if (v == 'flag_income') _flagAsIncome(tx);
-                if (v == 'mark_refund') openRefundPicker(context, ref, RefundSource.transaction(tx.id));
-                if (v == 'flag_adjustment') _flagAsAdjustment(tx);
-                if (v == 'spread_spending') _createSpreadSpending(tx);
-              },
+            TransactionActionsMenu(
+              actions: transactionActionsFor(tx, role),
+              s: s,
+              onSelected: (a) => runTransactionAction(this.context, ref, tx, a),
             ),
           ],
         ],
       ),
-      onTap: _picking ? () => _selection.toggle(tx.id) : () => _openTransaction(tx),
+      onTap: _picking ? () => _selection.toggle(tx.id) : () => openTransactionEditor(this.context, ref, tx),
     );
     // Every transaction row is selectable: in the single account to delete or
     // classify it, in All accounts to classify it. Only the single account
@@ -443,19 +390,6 @@ extension _AccountDetailListBuilders on _AccountDetailScreenState {
         key: ValueKey('dismiss_tx_${tx.id}'),
         confirmAndDelete: () => confirmAndDeleteTransaction(context, ref, tx),
         child: tile,
-      ),
-    );
-  }
-
-  /// Opens [tx] with its own account: in All accounts, the account it is in.
-  void _openTransaction(Transaction tx) {
-    final accounts = ref.read(accountsProvider).value;
-    final account = _isReadOnly ? accounts?.where((a) => a.id == tx.accountId).firstOrNull : _liveAccount(accounts);
-    if (account == null) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TransactionEditScreen(transaction: tx, account: account),
       ),
     );
   }

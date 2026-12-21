@@ -788,6 +788,10 @@ class AppStrings {
   String get createTransaction => _it ? 'Crea transazione' : 'Create Transaction';
   String get deleteTransactionTitle => _it ? 'Elimina transazione?' : 'Delete Transaction?';
 
+  /// The tooltip of a ledger row's menu: the transaction editor's actions,
+  /// one tap away.
+  String get transactionActionsTooltip => _it ? 'Azioni' : 'Actions';
+
   // ── Account-detail ledger filter ─────────────────────────
   String get filterTitle => _it ? 'Filtri' : 'Filters';
   String get filterNone => _it ? 'Nessun filtro' : 'No filters';
@@ -931,7 +935,7 @@ class AppStrings {
   String get incomeSplitInvalidAmount => _it ? 'Importo non valido' : 'Invalid amount';
   String get incomeSplitOverAllocated => _it ? 'Eccedenza: ' : 'Over by: ';
   String get spreadSpendingMenu => _it ? 'Spalma spesa' : 'Spread spending';
-  String get flagAsAdjustmentTooltip => _it ? 'Segna come rettifica' : 'Mark as adjustment';
+  String get assignToCreditLineMenu => _it ? 'Assegna a una linea di credito…' : 'Assign to a credit line…';
 
   // ── Refunds of expenses ──
   String get markAsRefundMenu => _it ? 'Segna come rimborso…' : 'Mark as a refund…';
@@ -981,12 +985,16 @@ class AppStrings {
   String offsetEditConflict(String linked) => _it
       ? 'Ha rimborsi collegati per $linked: scollegali prima di cambiarne importo, valuta, tipo o stato.'
       : 'It has $linked of linked refunds: unlink them before changing its amount, currency, type or status.';
-  String get flagAsAdjustmentTitle => _it ? 'Segna come rettifica' : 'Mark as adjustment';
-  String get flagAsAdjustmentInflow => _it ? 'Entrata di riferimento' : 'Reference inflow';
-  String flagAsAdjustmentBody(String amount) =>
-      _it ? 'Verrà aggiunta una rettifica di +$amount all\'entrata selezionata.' : 'A +$amount adjustment will be added to the selected inflow.';
-  String get noInflowEventsAvailable => _it ? 'Nessuna entrata straordinaria disponibile' : 'No inflow events available';
-  String get adjustmentFlaggedSnack => _it ? 'Rettifica registrata sull\'entrata' : 'Adjustment recorded on inflow';
+  String get assignToCreditLineTitle => _it ? 'Assegna a una linea di credito' : 'Assign to a credit line';
+  String get creditLineLabel => _it ? 'Linea di credito' : 'Credit line';
+  String assignToCreditLineBody(String amount) => _it
+      ? 'L\'uscita di $amount sarà registrata come utilizzo della linea di credito scelta.'
+      : 'The $amount outflow will be recorded as a drawdown of the chosen credit line.';
+  String get noCreditLinesAvailable => _it
+      ? 'Nessuna linea di credito: aggiungila in Aggiustamenti, come entrata istantanea effimera.'
+      : 'No credit line yet: add one in Adjustments, as an instant ephemeral inflow.';
+  String get assignedToCreditLineSnack => _it ? 'Assegnata alla linea di credito' : 'Assigned to the credit line';
+  String get assign => _it ? 'Assegna' : 'Assign';
   String get duplicateAdjustmentTitle => _it ? 'Rettifica già presente' : 'Adjustment already exists';
   String duplicateAdjustmentBody(int count, String amount) => _it
       ? (count == 1
@@ -1535,10 +1543,6 @@ class AppStrings {
   String get ruleCoverageTooltip => _it
       ? 'Transazioni che questa regola classificherebbe adesso: per ognuna decide la prima regola che corrisponde'
       : 'Transactions this rule would classify now: for each one, the first matching rule decides';
-  String get createRuleForMerchant => _it ? 'Crea una regola per questa controparte' : 'Create a rule for this merchant';
-  String createRuleForMerchantHint(String merchant, int n) => _it
-      ? 'Le transazioni di "$merchant" ($n) riceveranno questa categoria a ogni classificazione'
-      : 'Transactions from "$merchant" ($n) will get this category on every classifier run';
   String get setCategory => _it ? 'Imposta categoria' : 'Set category';
   String setCategoryCount(int n) => _it
       ? (n == 1 ? 'Categoria impostata su 1 transazione' : 'Categoria impostata su $n transazioni')
@@ -1637,6 +1641,8 @@ class AppStrings {
   String get wizardSkip => _it ? 'Salta' : 'Skip';
   String get wizardUndo => _it ? 'Annulla ultima' : 'Undo last';
   String get wizardApply => _it ? 'Applica' : 'Apply';
+  String get removeCategory => _it ? 'Rimuovi categoria' : 'Remove category';
+  String get categoryRemovedSnack => _it ? 'Categoria rimossa' : 'Category removed';
   String get wizardPickCategory => _it ? 'Scegli una categoria' : 'Pick a category';
   String get wizardRuleScope => _it ? 'Applica a' : 'Apply to';
   String get wizardScopeMerchant => _it ? 'Questa controparte' : 'This merchant';
@@ -1667,7 +1673,8 @@ class AppStrings {
   String notCategorizableBecause(String role) => _it
       ? 'Non classificabile: $role. Questi movimenti sono già spiegati dal registro e non partecipano alla categorizzazione.'
       : 'Not categorizable: $role. These entries are already explained by the ledger and do not take part in categorization.';
-  // A ledger row's category badge opens the classification card on the row.
+  // A ledger row's category badge opens the row in its editor, on its
+  // classification card.
   String get classifyTransaction => _it ? 'Classifica' : 'Classify';
   String get transactionNotClassifiable => _it
       ? 'Questa transazione non si può classificare: il registro la spiega già (trasferimento, storno, rettifica, rimborso o annullata).'

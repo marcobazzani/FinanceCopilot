@@ -32,7 +32,7 @@ import 'package:finance_copilot/services/charts/default_charts_loader.dart';
 import 'package:finance_copilot/services/classification/cash_flow_explanation.dart';
 import 'package:finance_copilot/services/classification/cash_flow_sankey.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart' show EventRefund, LedgerRole, resolveSavingItems;
-import 'package:finance_copilot/ui/screens/classification/transaction_classify_card.dart';
+import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart' show openTransactionEditor;
 import 'package:finance_copilot/ui/screens/classification/categories_rules_screen.dart';
 import 'package:finance_copilot/services/classification/spending_by_category.dart';
 import 'package:finance_copilot/services/classification/untracked_explanation.dart';

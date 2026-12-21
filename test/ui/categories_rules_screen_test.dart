@@ -1,5 +1,5 @@
-// Widget tests for Settings → Categories & rules and the transaction edit
-// screen's category field.
+// Widget tests for Settings → Categories & rules and the transaction editor's
+// category.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -162,37 +162,27 @@ void main() {
     });
   });
 
-  group('TransactionEditScreen category field', () {
-    testWidgets('shows merchant helper, picks a category and optionally creates a merchant rule', (tester) async {
+  group('TransactionEditScreen category', () {
+    testWidgets('shows the merchant, picks a category and, by merchant, creates its rule', (tester) async {
       final t = (await db.select(db.transactions).get()).first;
       await tester.pumpWidget(scope(TransactionEditScreen(transaction: t, account: account)));
       await settle(tester);
-      // The category field sits below the fold of the lazily-built ListView.
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await settle(tester);
-      expect(find.text('Uncategorized'), findsOneWidget);
-      expect(find.textContaining('Merchant: Esselunga'), findsOneWidget);
-      // Rule checkbox only appears once a category is chosen.
-      expect(find.text('Create a rule for this merchant'), findsNothing);
+      expect(find.text('Pick a category'), findsOneWidget, reason: 'no category yet');
+      expect(find.text('Merchant: ESSELUNGA'), findsOneWidget);
+      expect(find.text('1 other similar transaction'), findsOneWidget, reason: 'one other uncategorized row shares the merchant');
 
-      await tester.tap(find.byType(CategoryField));
+      await tester.ensureVisible(find.byKey(const Key('wizardPickCategory')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('wizardPickCategory')));
       await settle(tester);
       await tester.enterText(find.byKey(const Key('categoryPickerSearch')), 'Grocer');
       await settle(tester);
       await tester.tap(find.text('Groceries').last);
       await settle(tester);
-      expect(find.text('Create a rule for this merchant'), findsOneWidget);
-      expect(find.textContaining('"Esselunga" (1)'), findsOneWidget, reason: 'one other uncategorized row shares the merchant');
-
-      await tester.tap(find.byType(CheckboxListTile));
+      // A row with a merchant starts on the "This merchant" scope.
+      await tester.ensureVisible(find.byKey(const Key('wizardApply')));
       await settle(tester);
-      for (var i = 0; i < 8 && find.text('Save Changes').evaluate().isEmpty; i++) {
-        await tester.drag(find.byType(ListView), const Offset(0, -300));
-        await settle(tester);
-      }
-      await tester.ensureVisible(find.text('Save Changes'));
-      await settle(tester);
-      await tester.tap(find.text('Save Changes'));
+      await tester.tap(find.byKey(const Key('wizardApply')));
       await settle(tester);
 
       final saved = await (db.select(db.transactions)..where((x) => x.id.equals(t.id))).getSingle();

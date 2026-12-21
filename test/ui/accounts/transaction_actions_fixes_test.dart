@@ -1,9 +1,10 @@
 // Account detail actions:
 //  * Edit account → Save runs once: a second tap while the first save is still
 //    being written used to save again.
-//  * "Mark as adjustment" on the account screen alone: it read the events
+//  * "Assign to a credit line" on the account screen alone: it read the events
 //    through a provider nobody else listened to, which Riverpod pauses, so the
-//    inflow picker never opened.
+//    credit line picker never opened. Only credit lines (ephemeral inflows)
+//    are offered.
 import 'dart:async';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -113,46 +114,62 @@ void main() {
     }
   });
 
-  group('Mark as adjustment on the account screen alone', () {
-    Future<void> markAsAdjustment(WidgetTester tester) async {
-      await tester.tap(find.byTooltip(s.flagAsAdjustmentTooltip));
+  group('Assign to a credit line on the account screen alone', () {
+    Future<void> assignToCreditLine(WidgetTester tester) async {
+      await tester.tap(find.byTooltip(s.transactionActionsTooltip));
       await settle(tester);
-      await tester.tap(find.text(s.flagAsAdjustmentTooltip).last);
+      await tester.tap(find.text(s.assignToCreditLineMenu).last);
       await settle(tester);
     }
 
-    testWidgets('the inflow picker opens and the adjustment is recorded on the chosen inflow', (tester) async {
-      final inheritance = await db
-          .into(db.extraordinaryEvents)
-          .insert(
-            ExtraordinaryEventsCompanion.insert(
-              name: 'Inheritance',
-              direction: EventDirection.inflow,
-              treatment: EventTreatment.instant,
-              totalAmount: 10000,
-              eventDate: DateTime(2025, 12, 1),
-            ),
-          );
+    Future<int> inflow(String name, {required bool creditLine}) => db
+        .into(db.extraordinaryEvents)
+        .insert(
+          ExtraordinaryEventsCompanion.insert(
+            name: name,
+            direction: EventDirection.inflow,
+            treatment: EventTreatment.instant,
+            totalAmount: 10000,
+            eventDate: DateTime(2025, 12, 1),
+            isEphemeral: Value(creditLine),
+          ),
+        );
+
+    testWidgets('the credit line picker opens and the drawdown is recorded on the chosen line', (tester) async {
+      final line = await inflow('Fido', creditLine: true);
       await pumpAccount(tester);
       try {
-        await markAsAdjustment(tester);
-        expect(find.widgetWithText(AlertDialog, s.flagAsAdjustmentTitle), findsOneWidget);
-        await tester.tap(find.widgetWithText(FilledButton, s.add));
+        await assignToCreditLine(tester);
+        expect(find.widgetWithText(AlertDialog, s.assignToCreditLineTitle), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, s.assign));
         await settle(tester);
 
-        final entries = await (db.select(db.extraordinaryEventEntries)..where((e) => e.eventId.equals(inheritance))).get();
+        final entries = await (db.select(db.extraordinaryEventEntries)..where((e) => e.eventId.equals(line))).get();
         expect(entries.map((e) => e.amount), [42.5]);
-        expect(find.text(s.adjustmentFlaggedSnack), findsOneWidget);
+        expect(find.text(s.assignedToCreditLineSnack), findsOneWidget);
       } finally {
         await unmount(tester);
       }
     });
 
-    testWidgets('without inflow events the user is told there are none', (tester) async {
+    testWidgets('without credit lines the user is told there are none', (tester) async {
       await pumpAccount(tester);
       try {
-        await markAsAdjustment(tester);
-        expect(find.text(s.noInflowEventsAvailable), findsOneWidget);
+        await assignToCreditLine(tester);
+        expect(find.text(s.noCreditLinesAvailable), findsOneWidget);
+      } finally {
+        await unmount(tester);
+      }
+    });
+
+    testWidgets('an inflow that is no credit line is not offered', (tester) async {
+      final inheritance = await inflow('Inheritance', creditLine: false);
+      await pumpAccount(tester);
+      try {
+        await assignToCreditLine(tester);
+        expect(find.text(s.noCreditLinesAvailable), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(await (db.select(db.extraordinaryEventEntries)..where((e) => e.eventId.equals(inheritance))).get(), isEmpty);
       } finally {
         await unmount(tester);
       }

@@ -39,8 +39,9 @@ class ClassifyStep {
 
 /// The classification card: one transaction of a merchant [group] (the
 /// first of [samples]), category choice, rule scope, Skip / Apply. The single
-/// implementation used by the classification wizard and by every other place
-/// that classifies a transaction.
+/// implementation used by the classification wizard and by the transaction
+/// editor, every other place that classifies a transaction. Without [onSkip]
+/// (the editor), a categorized transaction offers Remove category instead.
 ///
 /// Give it a key per group: its inputs reset when a new state is created.
 class TransactionClassifyCard extends ConsumerStatefulWidget {
@@ -83,6 +84,8 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
     super.initState();
     _scope = _defaultScope(widget.group);
     _containsCtrl.text = widget.group.counterparty ?? '';
+    // A categorized row (in its editor) starts on the category it has.
+    _categoryId = widget.samples.firstOrNull?.categoryId;
   }
 
   @override
@@ -109,10 +112,10 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
     final g = widget.group;
     final theme = Theme.of(context);
     final locale = ref.watch(appLocaleProvider).value ?? Platform.localeName;
-    final accounts = ref.watch(accountsProvider).value ?? const <Account>[];
-    final accountName = {for (final a in accounts) a.id: a.name};
     final samples = widget.samples;
     final tx = samples.firstOrNull;
+    // In the editor (no Skip), a categorized row can lose its category.
+    final removable = widget.onSkip == null && tx?.categoryId != null;
     // Every category used at least once (by a rule or on a row), most
     // recently used first — the user's own working set, never truncated.
     final recent = ref.watch(usedCategoryIdsProvider).value ?? const <int>[];
@@ -129,63 +132,13 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // ── The transaction ──
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        g.counterparty ?? g.merchantKey,
-                        style: theme.textTheme.titleLarge,
-                        key: const Key('wizardCounterparty'),
-                      ),
-                      // The computed merchant key — what a "This merchant" rule
-                      // will match on. Shown so a bad extraction is visible.
-                      Text(
-                        '${s.merchant}: ${g.merchantKey}',
-                        key: const Key('wizardMerchantKey'),
-                        style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace', color: theme.colorScheme.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (_hasEntryKind(g))
-                            Chip(
-                              label: Text(s.entryKindName(g.entryKind!)),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          Text(
-                            '${s.wizardAccountsLabel}: ${g.accountIds.map((id) => accountName[id] ?? '#$id').join(', ')}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (tx != null)
-                  PrivacyText(
-                    '${amtFmt.format(tx.amount)} ${tx.currency}',
-                    key: const Key('wizardAmount'),
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      color: tx.amount >= 0 ? Colors.green.shade700 : Colors.red.shade700,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-              ],
+            TransactionHeader(
+              tx: tx,
+              counterparty: g.counterparty,
+              merchantKey: g.merchantKey,
+              entryKind: g.entryKind,
+              accountIds: g.accountIds,
             ),
-            const SizedBox(height: 8),
-            if (tx != null) ...[
-              Text(dateFmt.format(tx.valueDate), style: theme.textTheme.bodySmall),
-              const SizedBox(height: 4),
-              SelectableText(tx.description, style: theme.textTheme.bodyMedium?.copyWith(fontFamily: 'monospace', fontSize: 12)),
-            ],
             const SizedBox(height: 8),
             Text(
               g.count > 1 ? s.wizardSimilarCount(g.count - 1) : s.wizardNoSimilar,
@@ -320,11 +273,13 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
             const SizedBox(height: 16),
 
             // ── Actions ──
+            // The wizard skips a group; the editor takes the category off a
+            // categorized row instead.
             WizardNavBar(
-              secondaryKey: const Key('wizardSkip'),
-              secondaryIcon: Icons.skip_next,
-              secondaryLabel: s.wizardSkip,
-              onSecondary: _busy ? null : widget.onSkip,
+              secondaryKey: removable ? const Key('wizardRemoveCategory') : const Key('wizardSkip'),
+              secondaryIcon: removable ? Icons.block : Icons.skip_next,
+              secondaryLabel: removable ? s.removeCategory : (widget.onSkip == null ? null : s.wizardSkip),
+              onSecondary: _busy ? null : (removable ? () => _removeCategory(tx!) : widget.onSkip),
               primaryKey: const Key('wizardApply'),
               primaryIcon: Icons.check,
               primaryBusy: _busy,
@@ -380,6 +335,21 @@ class _TransactionClassifyCardState extends ConsumerState<TransactionClassifyCar
   void _setBusy(bool v) {
     setState(() => _busy = v);
     widget.onBusyChanged?.call(v);
+  }
+
+  /// Takes the category off [tx] alone, as "Only this transaction" gives
+  /// one: the rules stay as they are.
+  Future<void> _removeCategory(Transaction tx) async {
+    final s = ref.read(appStringsProvider);
+    final clf = ref.read(transactionClassifierServiceProvider);
+    _setBusy(true);
+    try {
+      await clf.setCategory([tx.id], null);
+      if (mounted) showInfoSnack(context, s.categoryRemovedSnack);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      widget.onBusyChanged?.call(false);
+    }
   }
 
   Future<void> _apply(MerchantGroup g, Transaction tx) async {
@@ -458,141 +428,99 @@ Future<ClassificationContext?> loadClassificationContext(WidgetRef ref, int tran
   return ref.read(transactionClassifierServiceProvider).classificationContextFor(transactionId, rate: rates?.getRate, baseCurrency: base);
 }
 
-/// The classification card of one transaction ([target]) under a header —
-/// [leading] (back to a list, or close) and [title] — scrolling in
-/// [controller]: what a sheet shows to classify a row. [onDone] runs on Skip
-/// and once a classification is applied; [accountId] as in
-/// [TransactionClassifyCard].
-class TransactionClassifyPane extends StatelessWidget {
-  final ClassificationContext target;
-  final String title;
-  final Widget leading;
-  final VoidCallback onDone;
-  final ScrollController? controller;
-  final int? accountId;
+/// The top of a transaction's card: who it is (the counterparty, else the
+/// merchant key, else [tx]'s statement line), the merchant key a "This
+/// merchant" rule matches, the entry type and the accounts; then [tx]'s
+/// amount (position size: masked), day and statement line. The
+/// classification card shows its merchant group's; the transaction editor a
+/// row's ([TransactionHeader.of]) when the ledger explains it.
+class TransactionHeader extends ConsumerWidget {
+  final Transaction? tx;
+  final String? counterparty;
+  final String merchantKey;
+  final BankEntryKind? entryKind;
+  final Iterable<int> accountIds;
 
-  const TransactionClassifyPane({
-    super.key,
-    required this.target,
-    required this.title,
-    required this.leading,
-    required this.onDone,
-    this.controller,
-    this.accountId,
-  });
+  const TransactionHeader({super.key, required this.tx, this.counterparty, required this.merchantKey, this.entryKind, required this.accountIds});
 
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      _SheetHeader(leading: leading, title: title),
-      Expanded(
-        child: SingleChildScrollView(
-          controller: controller,
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-          child: TransactionClassifyCard(
-            key: ValueKey(('classify', target.rows.first.id)),
-            group: target.group,
-            samples: target.rows,
-            accountId: accountId,
-            onSkip: onDone,
-            onApplied: (_) => onDone(),
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-/// The header of a classification sheet: [leading], then [title].
-class _SheetHeader extends StatelessWidget {
-  final Widget leading;
-  final String title;
-  const _SheetHeader({required this.leading, required this.title});
+  /// [t] on its own.
+  TransactionHeader.of(Transaction t, {super.key})
+    : tx = t,
+      counterparty = t.counterparty,
+      merchantKey = t.merchantKey ?? '',
+      entryKind = t.entryKind,
+      accountIds = [t.accountId];
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 0, 16, 4),
-    child: Row(
-      children: [
-        leading,
-        Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
-      ],
-    ),
-  );
-}
-
-/// Opens a sheet on the classification card of [tx] under [title]. It closes
-/// on Skip and once the classification is applied, and says so when the row
-/// cannot be classified (the ledger explains it). [accountId] lets a rule be
-/// kept to that account.
-Future<void> showTransactionClassifySheet(BuildContext context, {required Transaction tx, required String title, int? accountId}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.75,
-        maxChildSize: 0.95,
-        builder: (ctx, controller) =>
-            _TransactionClassifySheet(transactionId: tx.id, title: title, accountId: accountId, controller: controller),
-      ),
-    );
-
-class _TransactionClassifySheet extends ConsumerStatefulWidget {
-  final int transactionId;
-  final String title;
-  final int? accountId;
-  final ScrollController controller;
-  const _TransactionClassifySheet({required this.transactionId, required this.title, required this.accountId, required this.controller});
-
-  @override
-  ConsumerState<_TransactionClassifySheet> createState() => _TransactionClassifySheetState();
-}
-
-class _TransactionClassifySheetState extends ConsumerState<_TransactionClassifySheet> {
-  late final Future<ClassificationContext?> _target;
-
-  @override
-  void initState() {
-    super.initState();
-    _target = loadClassificationContext(ref, widget.transactionId);
-  }
-
-  void _close() => Navigator.of(context).pop();
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appStringsProvider);
-    final close = CloseButton(onPressed: _close);
-    return FutureBuilder<ClassificationContext?>(
-      future: _target,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-        final target = snap.data;
-        if (target != null) {
-          return TransactionClassifyPane(
-            target: target,
-            title: widget.title,
-            leading: close,
-            onDone: _close,
-            controller: widget.controller,
-            accountId: widget.accountId,
-          );
-        }
-        return Column(
+    final theme = Theme.of(context);
+    final locale = ref.watch(appLocaleProvider).value ?? Platform.localeName;
+    final accountName = {for (final a in ref.watch(accountsProvider).value ?? const <Account>[]) a.id: a.name};
+    final tx = this.tx;
+    final kind = entryKind;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _SheetHeader(leading: close, title: widget.title),
             Expanded(
-              child: ListView(
-                controller: widget.controller,
-                padding: const EdgeInsets.all(16),
-                children: [Text(snap.hasError ? s.error(snap.error!) : s.transactionNotClassifiable)],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    counterparty ?? (merchantKey.isNotEmpty ? merchantKey : tx?.description ?? ''),
+                    style: theme.textTheme.titleLarge,
+                    key: const Key('wizardCounterparty'),
+                  ),
+                  // The computed merchant key — what a "This merchant" rule
+                  // will match on. Shown so a bad extraction is visible.
+                  if (merchantKey.isNotEmpty)
+                    Text(
+                      '${s.merchant}: $merchantKey',
+                      key: const Key('wizardMerchantKey'),
+                      style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace', color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (kind != null && kind != BankEntryKind.unknown)
+                        Chip(
+                          label: Text(s.entryKindName(kind)),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      Text(
+                        '${s.wizardAccountsLabel}: ${accountIds.map((id) => accountName[id] ?? '#$id').join(', ')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
+            if (tx != null)
+              PrivacyText(
+                '${fmt.amountFormat(locale).format(tx.amount)} ${tx.currency}',
+                key: const Key('wizardAmount'),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  color: tx.amount >= 0 ? Colors.green.shade700 : Colors.red.shade700,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
           ],
-        );
-      },
+        ),
+        if (tx != null) ...[
+          const SizedBox(height: 8),
+          Text(fmt.fullDateFormat(locale).format(tx.valueDate), style: theme.textTheme.bodySmall),
+          const SizedBox(height: 4),
+          SelectableText(tx.description, style: theme.textTheme.bodyMedium?.copyWith(fontFamily: 'monospace', fontSize: 12)),
+        ],
+      ],
     );
   }
 }
