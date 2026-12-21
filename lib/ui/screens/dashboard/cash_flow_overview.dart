@@ -1912,8 +1912,12 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
         footer.insert(0, (
           key: const Key('cfExpensesCategories'),
           avatar: RowIconBadge(icon: Icons.category_outlined, color: scheme.primary, tint: 0.15),
-          title: s.cfAllCategories,
-          subtitle: s.cfTransactions(p.idsByCategory.values.fold(0, (a, ids) => a + ids.length)),
+          // With a saving plan's rows above, the sum is theirs too.
+          title: p.savingPlans.isEmpty ? s.cfAllCategories : s.cfAllCategoriesAndPlans,
+          subtitle: s.cfTransactionsAndSteps(
+            p.idsByCategory.values.fold(0, (a, ids) => a + ids.length),
+            entries.where((e) => e.plan != null).length,
+          ),
           amount: total,
           share: null,
           onTap: null,

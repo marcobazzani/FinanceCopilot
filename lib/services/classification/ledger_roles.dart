@@ -47,6 +47,12 @@ const _declaredTransferKinds = {BankEntryKind.cardTopUp, BankEntryKind.fxExchang
 
 int ledgerDayKey(DateTime d) => DateTime(d.year, d.month, d.day).millisecondsSinceEpoch;
 
+/// Part of what an extraordinary event cost that came back: a refund the user
+/// linked to an expense the event accounts for (a credit line's drawdown, an
+/// event's purchase). [amount] is in [currency], the expense's; [day] is the
+/// day the refund came, [expenseDay] the day the expense was paid.
+typedef EventRefund = ({int eventId, DateTime day, DateTime expenseDay, double amount, String currency});
+
 /// How the ledger explains its rows. Resolved over the whole ledger and read
 /// by every view (each account's ledger, All accounts, categorization,
 /// spending), so that a row is explained the same way everywhere.
@@ -60,6 +66,9 @@ class LedgerResolution {
 
   /// The rows an extraordinary event accounts for, each with its label.
   final Map<int, String> adjustmentLabels;
+
+  /// The rows an extraordinary event accounts for: transaction id → event id.
+  final Map<int, int> adjustmentEvents;
 
   /// The synthetic "Saving for X" rows: the scheduled steps of spread events
   /// no transaction accounts for.
@@ -75,7 +84,18 @@ class LedgerResolution {
     required this.adjustmentLabels,
     required this.savingItems,
     this.offsets = OffsetResolution.empty,
+    this.adjustmentEvents = const {},
   });
+
+  /// The refunds linked to expenses an event accounts for, one per link. The
+  /// expense is outside the cash flow, the event's; what came back for it
+  /// lowers what the event cost, so it is outside the cash flow too: it moves
+  /// the savings no more than the expense did.
+  List<EventRefund> get eventRefunds => [
+    for (final a in offsets.applied)
+      if (adjustmentEvents[a.expense.id] case final eventId?)
+        (eventId: eventId, day: a.refundDay, expenseDay: a.expense.valueDate, amount: a.link.amount, currency: a.expense.currency),
+  ];
 }
 
 /// Resolve how the ledger explains each of [transactions]: the whole ledger,
@@ -125,6 +145,7 @@ LedgerResolution resolveLedger({
   final usedRefunds = offsetResolution.usedOfTransaction.keys.toSet();
 
   var adjustmentLabels = const <int, String>{};
+  var adjustmentEvents = const <int, int>{};
   var savingItems = const <SavingScheduleItem>[];
   if (adjustments.events.isNotEmpty) {
     String same(String n) => n;
@@ -146,6 +167,7 @@ LedgerResolution resolveLedger({
       roles[id] = LedgerRole.adjustment;
     }
     adjustmentLabels = resolved.annotatedTxIds;
+    adjustmentEvents = resolved.eventOfTx;
     savingItems = resolved.savingItems;
   }
 
@@ -159,6 +181,7 @@ LedgerResolution resolveLedger({
     roles: roles,
     pairing: pairing,
     adjustmentLabels: adjustmentLabels,
+    adjustmentEvents: adjustmentEvents,
     savingItems: savingItems,
     offsets: offsetResolution,
   );

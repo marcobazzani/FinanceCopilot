@@ -542,6 +542,38 @@ void main() {
       }
     });
 
+    testWidgets("with a saving plan's rows in the list, their sum says so, and counts its steps apart from the transactions", (tester) async {
+      await seed();
+      // 2 × 600 set aside on 26 January and 26 February 2026 for a car bought in June.
+      await ExtraordinaryEventService(h.db).create(
+        name: 'Car',
+        direction: EventDirection.outflow,
+        treatment: EventTreatment.spread,
+        totalAmount: 1200,
+        currency: 'EUR',
+        eventDate: DateTime(2026, 6, 26),
+        stepFrequency: StepFrequency.monthly,
+        spreadStart: DateTime(2026, 1, 26),
+        spreadEnd: DateTime(2026, 2, 26),
+      );
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await span(tester, 'year');
+        await tap(tester, find.byKey(const Key('cfExpensesCard')));
+        // 560 at Conad and 100 of fuel, 1,200 into the plan; 40 back; 100 no income record shows.
+        expect(inKey('cfStatTotal', money.format(1720)), findsOneWidget);
+        expect(inKey('cfExpensesCategories', s.cfAllCategoriesAndPlans), findsOneWidget);
+        expect(inKey('cfExpensesCategories', money.format(1860)), findsOneWidget);
+        expect(inKey('cfExpensesCategories', s.cfTransactionsAndSteps(4, 2)), findsOneWidget);
+        expect(s.cfTransactionsAndSteps(4, 2), '4 transactions · 2 saving-plan steps');
+        expect(AppStrings.it.cfTransactionsAndSteps(1, 1), '1 transazione · 1 quota dei piani');
+        expect(s.cfTransactionsAndSteps(3, 0), s.cfTransactions(3), reason: 'no plan, nothing more to say');
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
     testWidgets('by account a saving plan is its own row, as by category; by currency it counts in its currency', (tester) async {
       await seed();
       // 6 × 200 set aside from July to December 2025 for a car bought in January.

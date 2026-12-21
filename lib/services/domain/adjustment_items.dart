@@ -45,11 +45,16 @@ class AdjustmentResolution {
   /// adjustment mechanism, not as cashflow).
   final Map<int, String> annotatedTxIds;
 
+  /// Transaction id → the event that accounts for it: every row of
+  /// [annotatedTxIds], with the event whose anchor, entry or reimbursement it
+  /// matched.
+  final Map<int, int> eventOfTx;
+
   /// Synthetic saving-schedule rows (scheduled spread entries) — shown AND
   /// included in totals.
   final List<SavingScheduleItem> savingItems;
 
-  const AdjustmentResolution({required this.annotatedTxIds, required this.savingItems});
+  const AdjustmentResolution({required this.annotatedTxIds, required this.savingItems, this.eventOfTx = const {}});
 }
 
 /// Labels are produced by callers (localized); this helper takes the three
@@ -111,6 +116,7 @@ AdjustmentResolution resolveAdjustments({
   }
 
   final annotated = <int, String>{};
+  final eventOf = <int, int>{};
   final savings = <SavingScheduleItem>[];
 
   for (final e in events) {
@@ -122,6 +128,7 @@ AdjustmentResolution resolveAdjustments({
     if (anchor != null) {
       consumed.add(anchor.id);
       annotated[anchor.id] = adjustedLabel(e.name);
+      eventOf[anchor.id] = e.id;
     }
 
     // Buffer reimbursements → existing positive tx (the partner paying us back).
@@ -132,6 +139,7 @@ AdjustmentResolution resolveAdjustments({
       if (t != null) {
         consumed.add(t.id);
         annotated[t.id] = reimbLabel(e.name);
+        eventOf[t.id] = e.id;
       }
     }
 
@@ -150,11 +158,12 @@ AdjustmentResolution resolveAdjustments({
       if (t != null) {
         consumed.add(t.id);
         annotated[t.id] = (e.isEphemeral && !isOutflow) ? financedLabel(e.name) : adjustedLabel(e.name);
+        eventOf[t.id] = e.id;
       } else if (en.entryKind == EventEntryKind.scheduled) {
         savings.add(SavingScheduleItem(date: en.date, amount: en.amount, eventId: e.id, eventName: e.name, currency: e.currency));
       }
     }
   }
 
-  return AdjustmentResolution(annotatedTxIds: annotated, savingItems: savings);
+  return AdjustmentResolution(annotatedTxIds: annotated, savingItems: savings, eventOfTx: eventOf);
 }

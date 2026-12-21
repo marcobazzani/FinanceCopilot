@@ -83,6 +83,8 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
 
   final perAssetDeltas = <int, Map<int, double>>{};
   final perAssetQtyDeltas = <int, Map<int, double>>{};
+  final investedMoves = <InvestedMove>[];
+  final assetNames = {for (final a in activeAssets) a.id: a.ticker ?? a.name};
   // Assets with a buy or sell amount left out of the invested series: their
   // cost basis is incomplete, so no gain or net value is drawn against it.
   final costBasisIncomplete = <int>{};
@@ -147,6 +149,7 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
 
       perAssetDeltas.putIfAbsent(assetId, () => {});
       perAssetDeltas[assetId]![dayKey] = (perAssetDeltas[assetId]![dayKey] ?? 0) + sign * baseAmount;
+      investedMoves.add((assetId: assetId, assetName: assetNames[assetId] ?? '', eventId: ev.id, day: ev.valueDate, amount: sign * baseAmount));
     }
   }
 
@@ -192,6 +195,19 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
       allReimbursements.putIfAbsent(txn.bufferId, () => []).add(txn);
       final dayKey = toDayKey(txn.valueDate);
       if (includeDayKey(dayKey)) allDayKeys.add(dayKey);
+    }
+  }
+
+  // The refunds the user linked to expenses an event accounts for (a credit
+  // line's drawdown, an event's purchase): part of what the event cost came
+  // back. As of a past day, a refund or its expense after it is not there yet.
+  final eventRefunds = <int, List<EventRefund>>{};
+  if (activeEvents.isNotEmpty) {
+    for (final r in (await ref.watch(ledgerSnapshotProvider.future)).eventRefunds) {
+      final dayKey = toDayKey(r.day);
+      if (!includeDayKey(dayKey) || !includeDayKey(toDayKey(r.expenseDay))) continue;
+      eventRefunds.putIfAbsent(r.eventId, () => []).add(r);
+      allDayKeys.add(dayKey);
     }
   }
 
@@ -602,18 +618,46 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
         allDayKeys.add(dayKey);
       }
     }
+    // What came back for the event's expenses lands in an account: the event
+    // gives it back on the day it came, so the savings move no more than the
+    // expense did. A refund in another currency than the event's is converted
+    // through the base currency on that day; without both rates the event's
+    // amounts are not all known, and it is left out like any adjustment
+    // without a rate.
+    var refundsConverted = true;
+    for (final r in eventRefunds[event.id] ?? const <EventRefund>[]) {
+      final dayKey = toDayKey(r.day);
+      double? amount = r.amount;
+      if (r.currency != event.currency) {
+        final from = await rates.getRate(r.currency, dayKey);
+        final to = await rates.getRate(event.currency, dayKey);
+        amount = from == null || to == null || to == 0 ? null : r.amount * from / to;
+      }
+      if (amount == null) {
+        _allSeriesLog.warning(
+          'adjustment ${event.id}: a refund of ${r.currency} has no rate to ${event.currency} on its day - adjustment left out of every total',
+        );
+        refundsConverted = false;
+        continue;
+      }
+      eventsMap[dayKey] = (eventsMap[dayKey] ?? 0) - amount;
+    }
 
     final chartEndDayKey = sortedDays.last;
-    final valueSpots = extendSingleSpotCarryForward(
-      await buildSpots(valueMap, event.currency),
-      firstDate: firstDate,
-      endDayKey: chartEndDayKey,
-    );
-    final eventSpots = extendSingleSpotCarryForward(
-      await buildSpots(eventsMap, event.currency),
-      firstDate: firstDate,
-      endDayKey: chartEndDayKey,
-    );
+    final valueSpots = !refundsConverted
+        ? const <FlSpot>[]
+        : extendSingleSpotCarryForward(
+            await buildSpots(valueMap, event.currency),
+            firstDate: firstDate,
+            endDayKey: chartEndDayKey,
+          );
+    final eventSpots = !refundsConverted
+        ? const <FlSpot>[]
+        : extendSingleSpotCarryForward(
+            await buildSpots(eventsMap, event.currency),
+            firstDate: firstDate,
+            endDayKey: chartEndDayKey,
+          );
 
     // Ephemeral inflows live in their own bucket; non-ephemeral inflows
     // stay in incomeAdjSeries; outflows always in adjustmentSeries.
@@ -681,6 +725,7 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
     baseCurrency: baseCurrency,
     excludedAccountIds: excludedAccountIds,
     excludedAdjustmentIds: excludedAdjustmentIds,
+    investedMoves: investedMoves,
   );
 });
 

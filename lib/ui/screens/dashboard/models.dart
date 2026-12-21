@@ -22,6 +22,10 @@ class ChartSeries {
   });
 }
 
+/// What one buy or sell moved an asset's invested series by, in base currency
+/// on its day: positive for a buy, negative for a sell, net of the commission.
+typedef InvestedMove = ({int assetId, String assetName, int eventId, DateTime day, double amount});
+
 /// All chart data: account series, asset series, CAPEX series, market value series.
 class AllSeriesData {
   final DateTime firstDate;
@@ -45,6 +49,9 @@ class AllSeriesData {
   /// so every total leaves them out — counted by [totalExclusions].
   final Set<int> excludedAdjustmentIds;
 
+  /// The moves the [assetInvested] series add up, one per buy or sell.
+  final List<InvestedMove> investedMoves;
+
   const AllSeriesData({
     required this.firstDate,
     required this.accounts,
@@ -58,6 +65,7 @@ class AllSeriesData {
     required this.baseCurrency,
     this.excludedAccountIds = const {},
     this.excludedAdjustmentIds = const {},
+    this.investedMoves = const [],
   });
 
   List<ChartSeries> get allSeries => [

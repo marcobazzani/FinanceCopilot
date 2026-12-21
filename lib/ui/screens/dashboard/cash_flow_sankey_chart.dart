@@ -8,6 +8,56 @@ typedef CashFlowTotals = ({double income, double savings, double refunds});
 /// [CashFlowTotals] of a year.
 typedef CashFlowYearTotals = CashFlowTotals;
 
+/// What the savings of some periods are made of, beyond the ledger, to say
+/// what their untracked figure is (see [explainUntracked]): the accounts the
+/// savings read, the Income records (refund records for what they count, with
+/// what they hold), the buys and sells of the savings' investments and the
+/// pension contributions the savings take out of them.
+typedef UntrackedInputs = ({
+  Set<int> savingAccountIds,
+  List<PairingRecord> records,
+  List<({int id, String name, DateTime day, double amount})> investedMoves,
+  List<ExplainRecord> pensionContributions,
+});
+
+/// [UntrackedInputs] of [periods] from [data] and the invested [moves], as its
+/// month buckets measure them: each month to its end, or to [today] in the
+/// month in progress. [usedOfIncome] is how much of each refund record paid
+/// expenses back.
+UntrackedInputs _untrackedInputsOf(
+  _IncomeExpenseData data,
+  List<InvestedMove> moves,
+  Set<(int, int)> periods,
+  DateTime today,
+  Map<int, double> usedOfIncome,
+) {
+  bool inPeriods(DateTime d) => periods.contains((d.year, d.month));
+  final day = DateTime(today.year, today.month, today.day);
+  int? idOf(String key, String prefix) => key.startsWith(prefix) ? int.tryParse(key.substring(prefix.length)) : null;
+  final savingAssets = {for (final s in data.savingSeries) ?idOf(s.key, 'asset_invested:')};
+  return (
+    savingAccountIds: {
+      for (final s in data.savingSeries)
+        if (s.spots.isNotEmpty) ?idOf(s.key, 'account:'),
+    },
+    records: [
+      for (final r in data.incomeRecords)
+        if (inPeriods(r.date)) (record: r, full: r.amount, refund: false),
+      for (final r in data.refundRecords)
+        if (inPeriods(r.date)) (record: r, full: r.amount + (usedOfIncome[r.id] ?? 0), refund: true),
+    ],
+    investedMoves: [
+      for (final m in moves)
+        if (savingAssets.contains(m.assetId) && inPeriods(m.day) && !DateTime(m.day.year, m.day.month, m.day.day).isAfter(day))
+          (id: m.eventId, name: m.assetName, day: m.day, amount: m.amount),
+    ],
+    pensionContributions: [
+      for (final r in data.pensionRecords)
+        if (inPeriods(r.date)) r,
+    ],
+  );
+}
+
 /// "Where the money goes": the picked [periods] of cash flow, summed, as a
 /// Sankey: income (+ from savings / untracked income) → available →
 /// essential / discretionary / saving plans / uncategorized / untracked
@@ -27,6 +77,20 @@ class CashFlowSankeyCard extends ConsumerStatefulWidget {
   /// Income, savings and refunds of [periods].
   final CashFlowTotals totals;
 
+  /// The refund Income records of [periods] (what is left of each once the
+  /// expenses it paid back are taken out), in base currency: inside
+  /// [CashFlowTotals.refunds], so the refunds node lists them with the
+  /// ledger's refunds.
+  final List<ExplainRecord> refundRecords;
+
+  /// The Income records of [periods], in base currency: what
+  /// [CashFlowTotals.income] adds up, listed under the income node.
+  final List<ExplainRecord> incomeRecords;
+
+  /// What the savings of [periods] are made of beyond the ledger: with it, the
+  /// untracked nodes open what they are made of.
+  final UntrackedInputs? untracked;
+
   /// How [periods] read in a title, e.g. "Jan 2024 · 2025".
   final String periodLabel;
   final String locale;
@@ -37,6 +101,9 @@ class CashFlowSankeyCard extends ConsumerStatefulWidget {
     required this.totals,
     required this.periodLabel,
     required this.locale,
+    this.refundRecords = const [],
+    this.incomeRecords = const [],
+    this.untracked,
   });
 
   @override
@@ -183,9 +250,25 @@ class CashFlowSankeyCardState extends ConsumerState<CashFlowSankeyCard> with _Sp
     );
   }
 
-  /// Opens the rows summed into [node] over the picked periods.
+  /// Opens the rows summed into [node] over the picked periods: the income
+  /// node, its Income records; an untracked one, what it is made of.
   Future<void> _onNodeTap(BuildContext context, CashFlowNode node, String label) async {
+    final s = ref.read(appStringsProvider);
     final periods = widget.periods;
+    final title = '$label · ${widget.periodLabel}';
+    SheetRow record(ExplainRecord r, String name) => (key: 'sankeyRecord:${r.id}', title: name, day: r.date, amount: r.amount);
+    if (node.kind == CashFlowNodeKind.untrackedIncome || node.kind == CashFlowNodeKind.untrackedExpenses) {
+      return _openUntracked(context, node.kind, title);
+    }
+    if (node.kind == CashFlowNodeKind.income) {
+      return openRows(
+        context,
+        (_) => const [],
+        title: title,
+        locale: widget.locale,
+        extras: [for (final r in widget.incomeRecords) record(r, s.incomeTypeName(IncomeType.income))],
+      );
+    }
     // The rows summed into the node, from the live data.
     final List<int> Function(SpendingByCategoryData)? idsOf = switch (node.kind) {
       CashFlowNodeKind.expense => (d) => d.sumOfMonths(periods).ids(node.categoryId),
@@ -196,7 +279,124 @@ class CashFlowSankeyCardState extends ConsumerState<CashFlowSankeyCard> with _Sp
       _ => null,
     };
     if (idsOf == null) return;
-    await openRows(context, idsOf, title: '$label · ${widget.periodLabel}', locale: widget.locale);
+    await openRows(
+      context,
+      idsOf,
+      title: title,
+      locale: widget.locale,
+      // A payslip's refund is no transaction: the node counts it all the same.
+      extras: node.kind == CashFlowNodeKind.refunds
+          ? [
+              for (final r in widget.refundRecords)
+                if ((r.amount * 100).round() != 0) record(r, s.recordedRefundRow),
+            ]
+          : const [],
+    );
+  }
+
+  /// The sheet of an untracked node while it is open, and which node.
+  ValueNotifier<List<SheetGroup>>? _untrackedLive;
+  CashFlowNodeKind? _untrackedKind;
+
+  @override
+  void didUpdateWidget(covariant CashFlowSankeyCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final live = _untrackedLive, kind = _untrackedKind;
+    if (live == null || kind == null) return;
+    // As a node's own rows: a row re-classified out of the figure leaves it.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final groups = await _untrackedGroups(kind);
+      if (groups != null && identical(_untrackedLive, live)) live.value = groups;
+    });
+  }
+
+  /// What the untracked node of [kind] is made of, in one sheet: each part
+  /// (see [explainUntracked]) heads its rows, with what it is and what makes
+  /// it tracked.
+  Future<void> _openUntracked(BuildContext context, CashFlowNodeKind kind, String title) async {
+    final groups = await _untrackedGroups(kind);
+    if (groups == null || !context.mounted) return;
+    final live = ValueNotifier(groups);
+    _untrackedLive = live;
+    _untrackedKind = kind;
+    try {
+      await openRows(context, (_) => const [], title: title, locale: widget.locale, groups: live);
+    } finally {
+      if (identical(_untrackedLive, live)) {
+        _untrackedLive = null;
+        _untrackedKind = null;
+      }
+      live.dispose();
+    }
+  }
+
+  /// The parts of the untracked node of [kind] as the card's data stand now,
+  /// each part's amount the node's way round so they add up to it; null
+  /// while the ledger is loading.
+  Future<List<SheetGroup>?> _untrackedGroups(CashFlowNodeKind kind) async {
+    final inputs = widget.untracked;
+    final txs = ref.read(allTransactionsProvider).value;
+    final ledger = ref.read(ledgerSnapshotProvider).value;
+    if (inputs == null || txs == null || ledger == null) return null;
+    final s = ref.read(appStringsProvider);
+    final categories = ref.read(categoriesByIdProvider);
+    final base = widget.spending.baseCurrency;
+    final graph = buildCashFlowSankeyFor(
+      period: widget.spending.sumOfMonths(widget.periods),
+      income: widget.totals.income,
+      savings: widget.totals.savings,
+      recordedRefunds: widget.totals.refunds,
+      categories: categories,
+    );
+    // A row of another currency counts at its day's rate, as everywhere.
+    final resolver = _RateResolver(ref.read(exchangeRateServiceProvider), base);
+    final rates = <int, double>{};
+    for (final t in txs) {
+      if (t.currency == base || !widget.periods.contains((t.valueDate.year, t.valueDate.month))) continue;
+      final r = await resolver.getRate(t.currency, toDayKey(t.valueDate));
+      if (r != null) rates[t.id] = r;
+    }
+    final lines = explainUntracked(
+      gap: graph.untrackedIncome - graph.untrackedExpenses,
+      months: widget.periods,
+      today: ref.read(currentDateProvider),
+      baseCurrency: base,
+      transactions: txs,
+      roles: ledger.roles,
+      pairedIds: ledger.pairedIds,
+      offsets: ledger.offsets,
+      categories: categories,
+      savingAccountIds: inputs.savingAccountIds,
+      records: inputs.records,
+      planSteps: [
+        for (final e in widget.spending.entries)
+          if (e.plan case final plan?) (eventId: plan.eventId, name: plan.name, day: e.day, amount: e.amount),
+      ],
+      investedMoves: inputs.investedMoves,
+      pensionContributions: inputs.pensionContributions,
+      rates: rates,
+    );
+    final sign = kind == CashFlowNodeKind.untrackedIncome ? 1 : -1;
+    String nameOf(UntrackedExtra e) => switch (e.kind) {
+      UntrackedExtraKind.incomeRecord => s.incomeTypeName(IncomeType.income),
+      UntrackedExtraKind.refundRecord => s.recordedRefundRow,
+      UntrackedExtraKind.investedMove => '${e.name} · ${s.eventTypeName(e.amount >= 0 ? EventType.buy : EventType.sell)}',
+      UntrackedExtraKind.pensionContribution => s.incomeTypeName(IncomeType.pensionContribution),
+      UntrackedExtraKind.planStep => s.savingForLabel(e.name),
+    };
+    return [
+      for (final l in lines)
+        (
+          key: 'untrackedLine:${l.part.name}',
+          title: s.untrackedPartLabel(l.part),
+          note: s.untrackedPartHint(l.part),
+          amount: sign * l.amount,
+          ids: l.transactionIds,
+          extras: [
+            for (final (i, e) in l.extras.indexed) (key: 'untrackedExtra:${l.part.name}:$i', title: nameOf(e), day: e.day, amount: e.amount),
+          ],
+        ),
+    ];
   }
 }
 
@@ -228,19 +428,33 @@ mixin _SpendingDrillDown<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     super.dispose();
   }
 
-  /// Opens the rows [idsOf] picks from the spending data, titled [title];
-  /// nothing when it picks none.
+  /// Opens the rows [idsOf] picks from the spending data, titled [title],
+  /// with the [extras] the same figure counts that are no transaction; or,
+  /// with [groups], the groups' rows under each group. Nothing when there is
+  /// nothing to list.
   Future<void> openRows(
     BuildContext context,
     List<int> Function(SpendingByCategoryData) idsOf, {
     required String title,
     required String locale,
+    List<SheetRow> extras = const [],
+    ValueListenable<List<SheetGroup>>? groups,
   }) async {
-    if (idsOf(spendingOf(widget)).isEmpty) return;
+    if (groups == null && idsOf(spendingOf(widget)).isEmpty && extras.isEmpty) return;
+    if (groups != null && groups.value.isEmpty) return;
     final ids = _MappedListenable(_spendingLive, idsOf);
     final offsets = _MappedListenable(_spendingLive, (d) => d.offsets);
     try {
-      await showTransactionsSheet(context, ids: ids, title: title, locale: locale, offsets: offsets);
+      await showTransactionsSheet(
+        context,
+        ids: ids,
+        title: title,
+        locale: locale,
+        offsets: offsets,
+        extras: extras,
+        groups: groups,
+        extrasCurrency: spendingOf(widget).baseCurrency,
+      );
     } finally {
       ids.dispose();
       offsets.dispose();
@@ -264,19 +478,35 @@ class _MappedListenable<S, T> extends ChangeNotifier implements ValueListenable<
   }
 }
 
+/// A row of a sheet that is no transaction (an Income record, a buy of an
+/// investment, a saving plan's step), as it moved, in the sheet's
+/// `extrasCurrency`.
+typedef SheetRow = ({String key, String title, DateTime day, double amount});
+
+/// Rows of a sheet under what they are: [title] and [note] head them, with
+/// [amount], what the group adds to the figure the sheet explains (in the
+/// sheet's `extrasCurrency`).
+typedef SheetGroup = ({String key, String title, String note, double amount, List<int> ids, List<SheetRow> extras});
+
 /// A list of transactions, biggest first, in a sheet; tapping one swaps the
 /// list for the classification wizard's card in the same sheet (no dialog
 /// over the sheet). [ids] are the rows to list; when it changes (e.g. a row
 /// re-classified out of a Sankey node) the list follows. With [offsets] (the
 /// spending figures' links), a row shows what those figures count of it: an
 /// expense net of its refunds, a refund for what is left of it. Without, the
-/// amounts the rows moved, as an account's balance moved by them.
+/// amounts the rows moved, as an account's balance moved by them. [extras]
+/// are rows the same figure counts that are no transaction (a payslip's
+/// refund), in [extrasCurrency], listed among them. With [groups], the sheet
+/// lists each group under its heading instead, following it as it changes.
 Future<void> showTransactionsSheet(
   BuildContext context, {
   required ValueListenable<List<int>> ids,
   required String title,
   required String locale,
   ValueListenable<OffsetResolution>? offsets,
+  List<SheetRow> extras = const [],
+  ValueListenable<List<SheetGroup>>? groups,
+  String extrasCurrency = '',
 }) => showModalBottomSheet<void>(
   context: context,
   showDragHandle: true,
@@ -284,7 +514,16 @@ Future<void> showTransactionsSheet(
   builder: (_) => DraggableScrollableSheet(
     expand: false,
     initialChildSize: 0.6,
-    builder: (ctx, controller) => _NodeTransactionsSheet(ids: ids, offsets: offsets, title: title, locale: locale, controller: controller),
+    builder: (ctx, controller) => _NodeTransactionsSheet(
+      ids: ids,
+      offsets: offsets,
+      extras: extras,
+      groups: groups,
+      extrasCurrency: extrasCurrency,
+      title: title,
+      locale: locale,
+      controller: controller,
+    ),
   ),
 );
 
@@ -294,10 +533,22 @@ Future<void> showTransactionsSheet(
 class _NodeTransactionsSheet extends ConsumerStatefulWidget {
   final ValueListenable<List<int>> ids;
   final ValueListenable<OffsetResolution>? offsets;
+  final List<SheetRow> extras;
+  final ValueListenable<List<SheetGroup>>? groups;
+  final String extrasCurrency;
   final String title;
   final String locale;
   final ScrollController controller;
-  const _NodeTransactionsSheet({required this.ids, this.offsets, required this.title, required this.locale, required this.controller});
+  const _NodeTransactionsSheet({
+    required this.ids,
+    this.offsets,
+    this.extras = const [],
+    this.groups,
+    this.extrasCurrency = '',
+    required this.title,
+    required this.locale,
+    required this.controller,
+  });
 
   @override
   ConsumerState<_NodeTransactionsSheet> createState() => _NodeTransactionsSheetState();
@@ -335,25 +586,35 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
 
     final txs = ref.watch(allTransactionsProvider).value ?? const <Transaction>[];
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.ids, ?widget.offsets]),
+      listenable: Listenable.merge([widget.ids, ?widget.offsets, ?widget.groups]),
       builder: (context, _) {
-        final idList = widget.ids.value;
         // What each row counts: an expense net of the refunds linked to it, a
         // refund for what is left of it — as every node counts them.
         final offsets = widget.offsets?.value ?? OffsetResolution.empty;
         double counted(Transaction t) => t.amount < 0 ? offsets.netOf(t) : offsets.residualOf(t);
-        // Exactly the rows asked for, biggest first (|amount| counted, in the
-        // row's own currency); newest, then id, break ties.
-        final ids = idList.toSet();
-        final rows = txs.where((t) => ids.contains(t.id)).toList()
-          ..sort((a, b) {
-            final c = counted(b).abs().compareTo(counted(a).abs());
-            if (c != 0) return c;
-            final d = b.valueDate.compareTo(a.valueDate);
-            return d != 0 ? d : a.id.compareTo(b.id);
-          });
+        final byId = {for (final t in txs) t.id: t};
+        // Exactly the rows asked for, with the extras, biggest first (|amount|
+        // counted, in the row's own currency); newest, then id, break ties.
+        List<({Transaction? tx, SheetRow? extra, double amount, DateTime day, String id})> rowsOf(Iterable<int> ids, List<SheetRow> extras) =>
+            [
+              for (final id in ids.toSet())
+                if (byId[id] case final t?) (tx: t, extra: null, amount: counted(t), day: t.valueDate, id: '$id'),
+              for (final e in extras) (tx: null, extra: e, amount: e.amount, day: e.day, id: e.key),
+            ]..sort((a, b) {
+              final c = b.amount.abs().compareTo(a.amount.abs());
+              if (c != 0) return c;
+              final d = b.day.compareTo(a.day);
+              return d != 0 ? d : a.id.compareTo(b.id);
+            });
+        // A group's heading, then its rows; without groups, the rows alone.
+        final groups = widget.groups?.value;
+        final items = <Object>[
+          if (groups == null) ...rowsOf(widget.ids.value, widget.extras) else for (final g in groups) ...[g, ...rowsOf(g.ids, g.extras)],
+        ];
+        final count = items.where((i) => i is! SheetGroup).length;
         final dateFmt = fmt.shortDateFormat(widget.locale);
         final amtFmt = fmt.amountFormat(widget.locale);
+        final money = fmt.currencyFormat(widget.locale, currencySymbol(widget.extrasCurrency));
         final s = ref.watch(appStringsProvider);
         // The row's own amount, when its refunds make it count less.
         Widget subtitle(Transaction t) {
@@ -371,14 +632,36 @@ class _NodeTransactionsSheetState extends ConsumerState<_NodeTransactionsSheet> 
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('${widget.title} (${rows.length})', style: theme.textTheme.titleMedium),
+              child: Text('${widget.title} ($count)', style: theme.textTheme.titleMedium),
             ),
             Expanded(
               child: ListView.builder(
                 controller: widget.controller,
-                itemCount: rows.length,
+                itemCount: items.length,
                 itemBuilder: (_, i) {
-                  final t = rows[i];
+                  final item = items[i];
+                  if (item is SheetGroup) {
+                    // Why its rows are here, and what they add: position size, masked.
+                    return ListTile(
+                      key: ValueKey(item.key),
+                      tileColor: theme.colorScheme.surfaceContainerHighest,
+                      title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(item.note),
+                      trailing: PrivacyText(money.format(item.amount), style: const TextStyle(fontWeight: FontWeight.w600)),
+                    );
+                  }
+                  final row = item as ({Transaction? tx, SheetRow? extra, double amount, DateTime day, String id});
+                  final t = row.tx;
+                  if (t == null) {
+                    final e = row.extra!;
+                    return ListTile(
+                      key: ValueKey(e.key),
+                      dense: true,
+                      title: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(dateFmt.format(e.day)),
+                      trailing: PrivacyText('${amtFmt.format(e.amount)} ${widget.extrasCurrency}'),
+                    );
+                  }
                   return ListTile(
                     key: ValueKey('sankeyTx:${t.id}'),
                     dense: true,

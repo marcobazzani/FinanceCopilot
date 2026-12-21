@@ -210,6 +210,30 @@ void main() {
     }
   });
 
+  testWidgets("the Sankey's refunds list the payslip's refund it counts, for what is left of it", (tester) async {
+    await seedPayslipRefund();
+    final payslip = (await (h.db.select(h.db.incomes)..where((i) => i.type.equalsValue(IncomeType.refund))).getSingle()).id;
+    await h.pump(tester);
+    try {
+      await h.openTab(tester, 'Cash Flow');
+      await tap(tester, find.byKey(const Key('cfSpan:year')));
+      await tester.ensureVisible(find.byKey(const Key('sankeyNode:refunds')));
+      await h.settle(tester);
+      await tap(tester, find.byKey(const Key('sankeyNode:refunds')));
+      expect(find.text('${s.sankeyRefunds} · ${s.cfThisYear} (1)'), findsOneWidget, reason: 'no transaction: the record is the refund');
+      final record = find.byKey(ValueKey('sankeyRecord:$payslip'));
+      expect(find.descendant(of: record, matching: find.text(s.recordedRefundRow)), findsOneWidget);
+      expect(
+        find.descendant(of: record, matching: find.text('109.11 EUR')),
+        findsOneWidget,
+        reason: '409.11 less the 300 linked',
+      );
+      expect(find.descendant(of: record, matching: find.text('1/15/2026')), findsOneWidget);
+    } finally {
+      await h.unmount(tester);
+    }
+  });
+
   testWidgets("the expense's year: what came back in another year is its own line, no untracked expense", (tester) async {
     await seed();
     await h.pump(tester);

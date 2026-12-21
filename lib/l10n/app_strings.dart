@@ -2,6 +2,7 @@ import '../database/edit_log.dart';
 import '../database/tables.dart';
 import '../services/classification/ledger_roles.dart';
 import '../services/classification/rule_transfer_service.dart' show RuleFileProblem;
+import '../services/classification/untracked_explanation.dart' show UntrackedPart;
 
 /// Simple two-language (EN / IT) string table.
 /// Access via [appStringsProvider] in Riverpod widgets.
@@ -1675,16 +1676,53 @@ class AppStrings {
   // Spending by category chart
   String get spendingByCategoryTitle => _it ? 'Dove vanno i soldi' : 'Where the money goes';
   String get spendingByCategorySubtitle => _it
-      ? 'Da dove arrivano e dove vanno i soldi, per categoria, nel periodo scelto (anno in corso se non ne scegli)'
-      : 'Where the money comes from and where it goes, by category, in the picked period (the current year to date if none)';
+      ? 'Da dove arrivano e dove vanno i soldi, per categoria, nel periodo scelto (mese in corso se non ne scegli)'
+      : 'Where the money comes from and where it goes, by category, in the picked period (this month to date if none)';
   String get spendingByCategoryEmpty => _it
       ? 'Nessuna entrata o spesa da mostrare. Importa i movimenti e usa la procedura guidata per assegnare le categorie.'
       : 'No income or spending to show yet. Import transactions and use the wizard to assign categories.';
   String get sankeyRefunds => _it ? 'Rimborsi ricevuti' : 'Refunds received';
+
+  /// A refund Income record among the refunds received: a payslip's refund
+  /// is no transaction.
+  String get recordedRefundRow => _it ? 'Rimborso registrato in Entrate' : 'Refund recorded in Income';
   String get sankeyRefundedInOtherPeriods => _it ? 'Rimborsato in un altro periodo' : 'Refunded in another period';
   String get sankeyRefundsForOtherPeriods => _it ? 'Rimborsi di spese di altri periodi' : "Refunds for other periods' expenses";
   String get sankeyUntrackedIncome => _it ? 'Entrate non tracciate' : 'Untracked income';
   String get sankeyUntrackedExpenses => _it ? 'Spese non tracciate' : 'Untracked expenses';
+
+  /// A part of the untracked income or expenses (see [UntrackedPart]).
+  String untrackedPartLabel(UntrackedPart part) => switch (part) {
+    UntrackedPart.uncategorizedInflows => _it ? 'Entrate senza categoria' : 'Money in without a category',
+    UntrackedPart.incomeWithoutRecord => _it ? 'Entrate senza record in Entrate' : 'Money in with no Income record',
+    UntrackedPart.recordsWithoutInflow => _it ? 'Record in Entrate senza movimento' : 'Income records with no money in',
+    UntrackedPart.unpairedTransfers => _it ? 'Trasferimenti senza la loro coppia' : 'Transfers without their other leg',
+    UntrackedPart.investments => _it ? 'Investimenti e commissioni' : 'Investments and commissions',
+    UntrackedPart.afterToday => _it ? 'Movimenti dopo oggi' : 'Movements after today',
+    UntrackedPart.outsideSavings => _it ? 'Conti fuori dai risparmi' : 'Accounts outside savings',
+    UntrackedPart.other => _it ? 'Il resto' : 'The rest',
+  };
+
+  /// What a part of the untracked figure is, and what makes it tracked.
+  String untrackedPartHint(UntrackedPart part) => switch (part) {
+    UntrackedPart.uncategorizedInflows =>
+      _it ? 'Dagli una categoria, o collegali come rimborso' : 'Give them a category, or link them as a refund',
+    UntrackedPart.incomeWithoutRecord =>
+      _it ? 'Registrali in Entrate, o cambia categoria se sono rimborsi' : 'Record them in Income, or change the category if they are refunds',
+    UntrackedPart.recordsWithoutInflow =>
+      _it ? 'Soldi arrivati su un conto non importato o in contanti' : 'Money paid into an account not imported, or in cash',
+    UntrackedPart.unpairedTransfers =>
+      _it ? "L'altro conto non è nell'app, o i giorni sono diversi" : 'The other account is not in the app, or the days differ',
+    UntrackedPart.investments =>
+      _it
+          ? "Quanto è uscito dai conti per investire contro quanto è entrato negli investimenti: commissioni, o acquisti pagati con un'altra categoria"
+          : 'What left the accounts to invest against what went into the investments: commissions, or buys paid with another category',
+    UntrackedPart.afterToday => _it ? 'Contano dal loro giorno' : 'They count from their day',
+    UntrackedPart.outsideSavings => _it ? 'Conto disattivato o senza saldi' : 'An account switched off, or without balances',
+    UntrackedPart.other =>
+      _it ? 'Cambi, saldi iniziali, rettifiche senza un movimento' : 'Exchange rates, opening balances, adjustments without a movement',
+  };
+
   String get sankeyFromSavings => _it ? 'Dai risparmi' : 'From savings';
   String get sankeyTotal => _it ? 'Disponibile' : 'Available';
   String get sankeyEssential => _it ? 'Essenziali' : 'Essential';
@@ -1697,7 +1735,7 @@ class AppStrings {
       : 'Income, expenses and savings as in the yearly chart; categories come from the transactions';
   String sankeyTransfersExcluded(String amount) =>
       _it ? 'Trasferimenti e investimenti non conteggiati come spese: $amount' : 'Transfers and investments not counted as expenses: $amount';
-  String get sankeyTapHint => _it ? 'Tocca una categoria per vederne i movimenti' : 'Tap a category to see its transactions';
+  String get sankeyTapHint => _it ? 'Tocca un nodo per vedere di cosa è fatto' : 'Tap a node to see what it is made of';
   String spendingFxExcluded(int n) => _it
       ? (n == 1 ? '1 transazione esclusa: tasso di cambio non disponibile' : '$n transazioni escluse: tasso di cambio non disponibile')
       : (n == 1 ? '1 transaction excluded: exchange rate unavailable' : '$n transactions excluded: exchange rate unavailable');
@@ -1951,6 +1989,12 @@ class AppStrings {
   String get cfNextPeriodTooltip => _it ? 'Periodo successivo' : 'Next period';
   // Cash Flow → Spending: the period's ledger spending, by category and merchant.
   String cfTransactions(int n) => _it ? (n == 1 ? '1 transazione' : '$n transazioni') : (n == 1 ? '1 transaction' : '$n transactions');
+
+  /// [n] transactions and [steps] steps of saving plans, which are no
+  /// transactions.
+  String cfTransactionsAndSteps(int n, int steps) => steps == 0
+      ? cfTransactions(n)
+      : '${cfTransactions(n)} · ${_it ? (steps == 1 ? '1 quota dei piani' : '$steps quote dei piani') : (steps == 1 ? '1 saving-plan step' : '$steps saving-plan steps')}';
   String get cfByCategory => _it ? 'Per categoria' : 'By category';
   // The period in progress, by what it is to the user.
   String get cfThisWeek => _it ? 'Questa settimana' : 'This week';
@@ -1973,9 +2017,9 @@ class AppStrings {
   String cfAverageShort(String amount) => _it ? 'media $amount' : 'avg $amount';
   String get cfAllTransactions => _it ? 'Tutte le transazioni' : 'All transactions';
   String get cfPerTransactionNote => _it
-      ? 'Media per transazione: quanto speso diviso per il numero di transazioni, rimborsi esclusi. '
+      ? 'Media per transazione: quanto speso diviso per il numero di transazioni, al netto dei rimborsi collegati. '
             'Il confronto usa le transazioni del periodo confrontato.'
-      : 'Average per transaction: what was spent divided by the number of transactions, before refunds. '
+      : 'Average per transaction: what was spent divided by the number of transactions, net of the refunds linked to them. '
             'The comparison uses the transactions of the period compared with.';
   String get cfClearFilter => _it ? 'Cancella' : 'Clear';
   // The Expenses drill-down: a filter's values, added or removed.
@@ -1995,6 +2039,7 @@ class AppStrings {
       : 'The categories are your transactions. With the refunds received and what no transaction shows, they add up to the '
             '$expenses: income less savings, as in "$yearByYear" and "$sankey".';
   String get cfAllCategories => _it ? 'Tutte le categorie' : 'All categories';
+  String get cfAllCategoriesAndPlans => _it ? 'Tutte le categorie e i piani' : 'All categories and saving plans';
   String get cfRefundsNote => _it ? 'Soldi tornati per cose comprate' : 'Money back for things you bought';
   String get cfRefundedInOtherPeriodsNote =>
       _it ? 'Spese di questo periodo il cui rimborso è arrivato in un altro' : "This period's expenses whose refund came in another period";

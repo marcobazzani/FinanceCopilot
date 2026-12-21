@@ -174,7 +174,20 @@ class LedgerSnapshot {
 
   /// The refunds linked to expenses that apply (see [resolveLedger]).
   final OffsetResolution offsets;
-  const LedgerSnapshot(this.transactions, this.roles, {this.offsets = OffsetResolution.empty});
+
+  /// The refunds linked to expenses an extraordinary event accounts for (see
+  /// [LedgerResolution.eventRefunds]).
+  final List<EventRefund> eventRefunds;
+
+  /// The rows of a transfer or no-op pair: both legs are in the ledger.
+  final Set<int> pairedIds;
+  const LedgerSnapshot(
+    this.transactions,
+    this.roles, {
+    this.offsets = OffsetResolution.empty,
+    this.eventRefunds = const [],
+    this.pairedIds = const {},
+  });
 
   bool isExcluded(Transaction t) => roles.containsKey(t.id);
 
@@ -199,7 +212,15 @@ class TransactionClassifierService {
     final all = await _db.select(_db.transactions).get();
     final adj = await _events.getAdjustmentInputs();
     final resolution = resolveLedger(transactions: all, adjustments: adj, offsets: await ExpenseOffsetService(_db).getInputs());
-    return LedgerSnapshot(all, resolution.roles, offsets: resolution.offsets);
+    return LedgerSnapshot(
+      all,
+      resolution.roles,
+      offsets: resolution.offsets,
+      eventRefunds: resolution.eventRefunds,
+      pairedIds: {
+        for (final p in [...resolution.pairing.transfers, ...resolution.pairing.noOps]) ...[p.inflowId, p.outflowId],
+      },
+    );
   }
 
   /// Re-emits a fresh [LedgerSnapshot] whenever transactions or anything the

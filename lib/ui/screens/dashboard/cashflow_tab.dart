@@ -311,7 +311,30 @@ class _CashFlowTabState extends ConsumerState<_CashFlowTab> {
                         error: (e, _) => Padding(padding: const EdgeInsets.all(16), child: Text(s.error(e))),
                         data: (d) => ieAsync.isLoading
                             ? loader
-                            : CashFlowSankeyCard(spending: d, periods: sankeyPeriods, totals: totals, periodLabel: periodLabel, locale: locale),
+                            : CashFlowSankeyCard(
+                                spending: d,
+                                periods: sankeyPeriods,
+                                totals: totals,
+                                refundRecords: [
+                                  for (final r in ieData?.refundRecords ?? const <ExplainRecord>[])
+                                    if (sankeyPeriods.contains((r.date.year, r.date.month))) r,
+                                ],
+                                incomeRecords: [
+                                  for (final r in ieData?.incomeRecords ?? const <ExplainRecord>[])
+                                    if (sankeyPeriods.contains((r.date.year, r.date.month))) r,
+                                ],
+                                untracked: ieData == null
+                                    ? null
+                                    : _untrackedInputsOf(
+                                        ieData,
+                                        widget.allData.investedMoves,
+                                        sankeyPeriods,
+                                        ref.watch(currentDateProvider),
+                                        ref.watch(ledgerSnapshotProvider).value?.offsets.usedOfIncome ?? const {},
+                                      ),
+                                periodLabel: periodLabel,
+                                locale: locale,
+                              ),
                       ),
                   ],
                 ),
