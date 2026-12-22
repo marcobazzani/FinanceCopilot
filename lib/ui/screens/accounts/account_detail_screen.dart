@@ -11,6 +11,7 @@ import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/providers/providers.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart' show LedgerResolution, LedgerRole, canTakeRefund, ledgerDayKey;
 import 'package:finance_copilot/services/domain/expense_offsets.dart';
+import 'package:finance_copilot/services/domain/refund_coverage.dart';
 import 'package:finance_copilot/services/domain/entry_pairing.dart';
 import 'package:finance_copilot/services/domain/adjustment_items.dart';
 import 'package:finance_copilot/services/domain/accounts_total.dart';
@@ -77,8 +78,8 @@ Account buildAllAccountsVirtual(String label) => Account(
 
 /// Shows transactions for a single account, with search/filter and edit/delete.
 /// With [refundOf] it is All accounts picking the expenses a refund pays back
-/// (see [openRefundPicker]): only those it can pay back are listed, a tap
-/// picks one.
+/// (see [openRefundPicker]): only those it can pay back are listed — under a
+/// coverage, only those it pays back so — and a tap picks one.
 class AccountDetailScreen extends ConsumerStatefulWidget {
   final Account account;
   final RefundPick? refundOf;
@@ -112,6 +113,25 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   List<Transaction>? _memoPickSource;
   LedgerResolution? _memoPickResolution;
   List<Transaction>? _memoPicked;
+
+  // Picking: the coverage an insurance refund pays the listed expenses back
+  // under (null: every expense it can pay back is listed), and the rows it
+  // leaves listed (see _listedForRefund).
+  RefundCoverage? _coverage;
+  List<Transaction>? _memoCoverSource;
+  ({RefundCoverage coverage, int refundCents})? _memoCoverKey;
+  List<Transaction>? _memoCovered;
+
+  @override
+  void initState() {
+    super.initState();
+    // Under a coverage, the list follows the refund amount as it is typed.
+    if (_picking) _refundPartCtrl.addListener(_refundPartChanged);
+  }
+
+  void _refundPartChanged() {
+    if (_coverage != null) setState(() {});
+  }
 
   _ComposedLedger _composeEntriesCached(
     List<Transaction> transactions, {
@@ -199,7 +219,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
         // standalone transaction rows render as selectable items.
         List<int> visibleIds = const [];
         txStream.whenData((transactions) {
-          final composed = _composeEntriesCached(_picking ? _refundable(transactions, resolution) : transactions, resolution: resolution, s: s);
+          final composed = _composeEntriesCached(
+            _picking ? _listedForRefund(transactions, resolution) : transactions,
+            resolution: resolution,
+            s: s,
+          );
           visibleIds = [
             for (final e in composed.entries)
               if (e is _TxEntry) e.tx.id,
@@ -260,11 +284,17 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           ),
           body: Column(
             children: [
-              // How much of the refund to use, and which rows are listed.
+              // How much of the refund to use, and the coverage it pays the listed rows back under.
               if (widget.refundOf case final pick?)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                  child: _RefundPickHeader(pick: pick, part: _refundPartCtrl, locale: locale, s: s),
+                  child: _RefundPickHeader(
+                    pick: pick,
+                    part: _refundPartCtrl,
+                    locale: locale,
+                    s: s,
+                    onCoverageChanged: (coverage) => setState(() => _coverage = coverage),
+                  ),
                 ),
               // Search bar
               Padding(
@@ -315,7 +345,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     // at most once per (txns, query, filter, resolution) change —
                     // not twice per build, and not on selection-only rebuilds.
                     final composed = _composeEntriesCached(
-                      _picking ? _refundable(transactions, resolution) : transactions,
+                      _picking ? _listedForRefund(transactions, resolution) : transactions,
                       resolution: resolution,
                       s: s,
                     );
@@ -330,6 +360,10 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     if (entries.isEmpty) {
                       // Picking: what can be picked is known once the ledger is resolved.
                       if (_picking && resolution == null) return const Center(child: CircularProgressIndicator());
+                      // Picking under a coverage that leaves none of the expenses the refund can pay back.
+                      if (_picking && _listedForRefund(transactions, resolution).isEmpty && _refundable(transactions, resolution).isNotEmpty) {
+                        return EmptyState(key: const Key('refundCoverageNoMatch'), icon: Icons.search_off, message: s.refundCoverageNoMatch);
+                      }
                       return composed.ledgerEmpty && !_picking
                           ? EmptyState(icon: Icons.receipt_long, message: s.noTransactionsImport)
                           : EmptyState(icon: Icons.search_off, message: s.noMatchingTransactions);

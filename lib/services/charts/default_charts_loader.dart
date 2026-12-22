@@ -33,6 +33,7 @@ export 'package:finance_copilot/models/dashboard_chart.dart';
 /// | non_ephemeral_inflow_events  | every non-ephemeral inflow's `income_adj_events:<id>`    |
 /// | ephemeral_inflow_value       | every ephemeral inflow's `ephemeral_inflow_value:<id>`   |
 /// | ephemeral_inflow_events      | every ephemeral inflow's `ephemeral_inflow_events:<id>`  |
+/// | refunds_owed                 | `refunds_owed:0`, the refunds owed back for expenses     |
 class DefaultChartsLoader {
   static const _illiquidTypes = {
     InstrumentType.pension,
@@ -169,6 +170,7 @@ class DefaultChartsLoader {
       'non_ephemeral_inflow_events' => inflows.where((e) => !e.isEphemeral).map((e) => conf('income_adj_events', e.id)).toList(),
       'ephemeral_inflow_value' => inflows.where((e) => e.isEphemeral).map((e) => conf('ephemeral_inflow_value', e.id)).toList(),
       'ephemeral_inflow_events' => inflows.where((e) => e.isEphemeral).map((e) => conf('ephemeral_inflow_events', e.id)).toList(),
+      'refunds_owed' => [conf('refunds_owed', 0)],
       _ => const [],
     };
   }

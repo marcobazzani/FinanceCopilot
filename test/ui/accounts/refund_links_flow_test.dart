@@ -5,7 +5,9 @@
 // with the fix a tap away) and links, Edit amounts says how much of each. The
 // ledger then shows each expense net of it and the refund the expenses it
 // paid back; the edit screens list the links, unlink them, and refuse an edit
-// the links would no longer fit.
+// the links would no longer fit. An insurance refund can list only the
+// expenses it is of under a coverage — 80 at 80% is of 100; with a deductible,
+// the refund and the deductible — within ±0.10.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -505,6 +507,159 @@ void main() {
         find.descendant(of: find.byKey(ValueKey('txRefundedNet:$train')), matching: find.text(s.refundedNetLabel(rowMoney.format(-10)))),
         findsOneWidget,
       );
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  // An insurer's refund of 400, and the expenses it could pay back: each is
+  // the one a coverage looks for.
+  Future<({int dentist, int insurer})> insured() async {
+    final dentist = await tx(fineco, DateTime(2026, 3, 10), -500, 'Dentist'); // 80%
+    await tx(fineco, DateTime(2026, 3, 11), -470.59, 'Physio'); // 85%
+    await tx(fineco, DateTime(2026, 3, 12), -1400, 'Surgery'); // 1,000 not covered
+    await tx(fineco, DateTime(2026, 3, 13), -800, 'MRI'); // 50%, or 400 not covered
+    final insurer = await tx(revolut, DateTime(2026, 3, 20), 400, 'Insurer');
+    return (dentist: dentist, insurer: insurer);
+  }
+
+  const expenses = ['Dentist', 'Physio', 'Surgery', 'MRI', 'Shoes', 'Groceries', 'Train'];
+  List<String> listed() => [
+    for (final e in expenses)
+      if (find.text(e).evaluate().isNotEmpty) e,
+  ];
+  bool chosen(WidgetTester tester, String key) => tester.widget<ChoiceChip>(find.byKey(ValueKey(key))).selected;
+  // What the filter says it looks for: the expense, and the deductible when there is one.
+  String search(double expense, {String? uncovered, double? deductible}) => s.refundCoverageSearch(
+    euro.format(expense),
+    euro.format(0.10),
+    deductible == null ? null : s.refundCoverageMinimum(uncovered, euro.format(deductible)),
+  );
+
+  testWidgets('an insurance refund: turned on, the coverage filter looks for the expense it is of, at 80% and no deductible first', (
+    tester,
+  ) async {
+    await insured();
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await markAsRefund(tester, 'Insurer');
+      expect(listed(), expenses, reason: 'off until turned on: every expense it can pay back');
+      expect(find.byKey(const Key('refundCoveredPercent')), findsNothing);
+
+      await tap(tester, find.byKey(const Key('refundCoverageToggle')));
+      expect(field(tester, const Key('refundCoveredPercent')), '80');
+      expect(field(tester, const Key('refundDeductible')), figure(0));
+      expect(chosen(tester, 'refundCovered_80'), isTrue);
+      expect(chosen(tester, 'refundDeductible_0'), isTrue);
+      expect(find.text(search(500)), findsOneWidget, reason: '400 at 80% is of 500, not of 320');
+      expect(listed(), ['Dentist']);
+
+      // The usual shares and deductibles, a tap away.
+      await tap(tester, find.byKey(const ValueKey('refundCovered_85')));
+      expect(field(tester, const Key('refundCoveredPercent')), '85');
+      expect(find.text(search(470.59)), findsOneWidget);
+      expect(listed(), ['Physio']);
+      await tap(tester, find.byKey(const ValueKey('refundCovered_100')));
+      await tap(tester, find.byKey(const ValueKey('refundDeductible_1000')));
+      expect(field(tester, const Key('refundDeductible')), figure(1000));
+      expect(find.text(search(1400, deductible: 1000)), findsOneWidget, reason: 'the refund and the deductible');
+      expect(listed(), ['Surgery']);
+      // 20% of the surgery is less than the deductible: the deductible stays out.
+      await tap(tester, find.byKey(const ValueKey('refundCovered_80')));
+      expect(find.text(search(1400, uncovered: '20%', deductible: 1000)), findsOneWidget);
+      expect(listed(), ['Surgery']);
+
+      await tap(tester, find.byKey(const Key('refundCoverageToggle')));
+      expect(listed(), expenses, reason: 'turned off: every expense again');
+      expect(find.byKey(const Key('refundCoverageSearch')), findsNothing);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('the coverage filter: both figures typed at will, one it cannot read narrows nothing; it follows the refund, within ±0.10', (
+    tester,
+  ) async {
+    final ids = await insured();
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')));
+    try {
+      await markAsRefund(tester, 'Insurer');
+      await tap(tester, find.byKey(const Key('refundCoverageToggle')));
+
+      await tester.enterText(find.byKey(const Key('refundCoveredPercent')), '50');
+      await settle(tester);
+      expect(find.text(search(800)), findsOneWidget);
+      expect(listed(), ['MRI']);
+      for (final p in [80, 85, 90, 100]) {
+        expect(chosen(tester, 'refundCovered_$p'), isFalse, reason: 'a share of its own: no preset');
+      }
+      await tap(tester, find.byKey(const ValueKey('refundCovered_100')));
+      await tester.enterText(find.byKey(const Key('refundDeductible')), '400');
+      await settle(tester);
+      expect(find.text(search(800, deductible: 400)), findsOneWidget);
+      expect(listed(), ['MRI']);
+      for (final d in [0, 100, 1000]) {
+        expect(chosen(tester, 'refundDeductible_$d'), isFalse, reason: 'a deductible of its own: no preset');
+      }
+
+      // A figure it cannot read is said on its field, and narrows nothing.
+      await tester.enterText(find.byKey(const Key('refundCoveredPercent')), '101');
+      await settle(tester);
+      expect(find.text(s.refundCoveredInvalid), findsOneWidget);
+      expect(find.byKey(const Key('refundCoverageSearch')), findsNothing);
+      expect(listed(), expenses);
+      await tap(tester, find.byKey(const ValueKey('refundCovered_80')));
+      await tester.enterText(find.byKey(const Key('refundDeductible')), '-5');
+      await settle(tester);
+      expect(find.text(s.invalidNumber), findsOneWidget);
+      expect(listed(), expenses);
+      await tap(tester, find.byKey(const ValueKey('refundDeductible_0')));
+      expect(listed(), ['Dentist']);
+
+      // It follows the refund amount: the expense looked for, within 0.10.
+      await tester.enterText(find.byKey(const Key('refundPart')), '399.92');
+      await settle(tester);
+      expect(find.text(search(499.90)), findsOneWidget);
+      expect(listed(), ['Dentist']);
+      await tester.enterText(find.byKey(const Key('refundPart')), '399.91');
+      await settle(tester);
+      expect(listed(), isEmpty, reason: 'of 499.89 the dentist is 0.11 off');
+      expect(find.text(s.refundCoverageNoMatch), findsOneWidget);
+
+      // A listed expense links as any other.
+      await tester.enterText(find.byKey(const Key('refundPart')), '400');
+      await settle(tester);
+      await pick(tester, 'Dentist');
+      expect(find.text(s.refundOnOne(euro.format(400), 'Dentist', euro.format(100))), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundPickLink')));
+      expect([for (final l in await links()) (l.expenseId, l.refundTransactionId, l.amount)], [(ids.dentist, ids.insurer, 400.0)]);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("privacy: the expense looked for is masked like the refund, the coverage's terms stay readable", (tester) async {
+    await insured();
+    await pump(tester, AccountDetailScreen(account: buildAllAccountsVirtual('All accounts')), isPrivate: true);
+    try {
+      await markAsRefund(tester, 'Insurer');
+      await tap(tester, find.byKey(const Key('refundCoverageToggle')));
+      await tap(tester, find.byKey(const ValueKey('refundDeductible_1000')));
+      final sought = find.descendant(of: find.byKey(const Key('refundCoverageSearch')), matching: find.text(euro.format(1400)));
+      final free = find.descendant(of: find.byKey(const Key('refundPartFree')), matching: find.text(euro.format(400)));
+      for (final figure in [sought, free]) {
+        expect(figure, findsOneWidget);
+        expect(masked(figure), isTrue);
+      }
+      final terms = [
+        find.text('80%'),
+        find.text(euro.format(1000)),
+        find.textContaining(s.refundCoverageMinimum('20%', euro.format(1000)), findRichText: true),
+      ];
+      for (final term in terms) {
+        expect(term, findsOneWidget);
+        expect(masked(term), isFalse);
+      }
     } finally {
       await unmount(tester);
     }

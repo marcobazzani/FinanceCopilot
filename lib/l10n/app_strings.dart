@@ -968,6 +968,23 @@ class AppStrings {
   String refundSalaryRecorded(String day) => _it
       ? 'È già tutta in Entrate (record del $day): registra lì la parte di rimborso, come Rimborso'
       : 'All of it is in Income already (record of $day): record the refund part there, as a Refund';
+
+  // The refund picker's coverage filter: an insurance pays back a share of an
+  // expense, the larger of the rest and its deductible not covered; the
+  // filter looks for the expense a refund is of.
+  String get refundCoverageFilter => _it ? 'Filtra per copertura' : 'Filter by coverage';
+  String get refundCoveredLabel => _it ? 'Copertura' : 'Covered';
+  String get refundDeductibleLabel => _it ? 'Franchigia' : 'Deductible';
+  String get refundCoveredInvalid => _it ? 'Tra 0 e 100' : 'Between 0 and 100';
+  String refundCoverageSearch(String expense, String tolerance, String? minimum) => _it
+      ? 'Cerca le spese da $expense (±$tolerance)${minimum == null ? '' : ' · $minimum'}'
+      : 'Looking for expenses of $expense (±$tolerance)${minimum == null ? '' : ' · $minimum'}';
+  String refundCoverageMinimum(String? uncovered, String deductible) => _it
+      ? (uncovered == null ? 'franchigia $deductible' : 'scoperto $uncovered, minimo $deductible')
+      : (uncovered == null ? 'deductible $deductible' : '$uncovered not covered, at least $deductible');
+  String get refundCoverageNoMatch => _it
+      ? "Nessuna spesa corrisponde a questa copertura: prova un'altra percentuale o franchigia, oppure togli il filtro"
+      : 'No expense matches this coverage: try another percentage or deductible, or turn the filter off';
   String refundLeftToAssign(String left) =>
       _it ? 'Il rimborso va usato tutto: restano $left da assegnare.' : 'All of the refund is to be used: $left left to assign.';
   String beforeRefundsNote(String gross) => _it ? 'prima dei rimborsi: $gross' : 'before refunds: $gross';
@@ -982,6 +999,9 @@ class AppStrings {
       : 'Not linked: it no longer fits in what is left of the refund or of the expenses. Try again.';
   String get refundsOfExpense => _it ? 'Rimborsi' : 'Refunds';
   String get expensesOfRefund => _it ? 'Spese rimborsate' : 'Expenses paid back';
+  // The Saving total's share of the refunds linked to expenses: owed back from
+  // each expense's day until the refund comes.
+  String get refundsOwedSeries => _it ? 'Rimborsi in arrivo' : 'Refunds to come';
   String get unlinkRefund => _it ? 'Scollega' : 'Unlink';
   String get refundLinkNotCounted => _it
       ? 'Non conteggiato: il registro spiega già una delle due righe, o non ci sta più'
@@ -1700,8 +1720,6 @@ class AppStrings {
   /// A refund Income record among the refunds received: a payslip's refund
   /// is no transaction.
   String get recordedRefundRow => _it ? 'Rimborso registrato in Entrate' : 'Refund recorded in Income';
-  String get sankeyRefundedInOtherPeriods => _it ? 'Rimborsato in un altro periodo' : 'Refunded in another period';
-  String get sankeyRefundsForOtherPeriods => _it ? 'Rimborsi di spese di altri periodi' : "Refunds for other periods' expenses";
   String get sankeyUntrackedIncome => _it ? 'Entrate non tracciate' : 'Untracked income';
   String get sankeyUntrackedExpenses => _it ? 'Spese non tracciate' : 'Untracked expenses';
 
@@ -2055,10 +2073,6 @@ class AppStrings {
   String get cfAllCategories => _it ? 'Tutte le categorie' : 'All categories';
   String get cfAllCategoriesAndPlans => _it ? 'Tutte le categorie e i piani' : 'All categories and saving plans';
   String get cfRefundsNote => _it ? 'Soldi tornati per cose comprate' : 'Money back for things you bought';
-  String get cfRefundedInOtherPeriodsNote =>
-      _it ? 'Spese di questo periodo il cui rimborso è arrivato in un altro' : "This period's expenses whose refund came in another period";
-  String get cfRefundsForOtherPeriodsNote =>
-      _it ? 'Rimborsi arrivati in questo periodo per spese di un altro' : "Refunds that came in this period for another period's expenses";
   String get cfUntrackedExpensesNote =>
       _it ? 'Spese che nessuna transazione mostra: contanti, conti non importati' : 'Expenses no transaction shows: cash, accounts not imported';
   String get cfUntrackedIncomeNote => _it

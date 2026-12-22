@@ -148,8 +148,6 @@ class CashFlowSankeyCardState extends ConsumerState<CashFlowSankeyCard> with _Sp
       CashFlowNodeKind.essential => scheme.tertiary,
       CashFlowNodeKind.discretionary => scheme.secondary,
       CashFlowNodeKind.refunds => Colors.teal.shade400,
-      CashFlowNodeKind.refundsForOtherPeriods => Colors.teal.shade200,
-      CashFlowNodeKind.refundedInOtherPeriods => Colors.teal.shade200,
       CashFlowNodeKind.untrackedIncome => Colors.green.shade300,
       CashFlowNodeKind.uncategorized => scheme.outlineVariant,
       CashFlowNodeKind.savingPlan => Colors.amber.shade700,
@@ -164,8 +162,6 @@ class CashFlowSankeyCardState extends ConsumerState<CashFlowSankeyCard> with _Sp
       CashFlowNodeKind.essential => s.sankeyEssential,
       CashFlowNodeKind.discretionary => s.sankeyDiscretionary,
       CashFlowNodeKind.refunds => s.sankeyRefunds,
-      CashFlowNodeKind.refundsForOtherPeriods => s.sankeyRefundsForOtherPeriods,
-      CashFlowNodeKind.refundedInOtherPeriods => s.sankeyRefundedInOtherPeriods,
       CashFlowNodeKind.untrackedIncome => s.sankeyUntrackedIncome,
       CashFlowNodeKind.uncategorized => s.uncategorized,
       // The ledger's own label for these rows.
@@ -274,8 +270,6 @@ class CashFlowSankeyCardState extends ConsumerState<CashFlowSankeyCard> with _Sp
       CashFlowNodeKind.expense => (d) => d.sumOfMonths(periods).ids(node.categoryId),
       CashFlowNodeKind.uncategorized => (d) => d.sumOfMonths(periods).ids(null),
       CashFlowNodeKind.refunds => (d) => d.sumOfMonths(periods).refundIds,
-      CashFlowNodeKind.refundedInOtherPeriods => (d) => d.sumOfMonths(periods).refundedInOtherPeriodsIds,
-      CashFlowNodeKind.refundsForOtherPeriods => (d) => d.sumOfMonths(periods).refundsForOtherPeriodsIds,
       _ => null,
     };
     if (idsOf == null) return;

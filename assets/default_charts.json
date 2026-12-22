@@ -30,7 +30,8 @@
         "outflow_events",
         "non_ephemeral_inflow_value",
         "non_ephemeral_inflow_events",
-        "ephemeral_inflow_events"
+        "ephemeral_inflow_events",
+        "refunds_owed"
       ]
     },
     {

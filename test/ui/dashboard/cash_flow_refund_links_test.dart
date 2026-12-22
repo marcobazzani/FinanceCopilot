@@ -1,8 +1,8 @@
 // A refund linked to an expense on the Cash Flow tab: the expense counts net
-// where it was spent; a refund of another period's expense is its own line
-// and node in the period it came in, and the expense's period shows what came
-// back elsewhere — the Expenses list still adds up to its headline, with
-// nothing left untracked.
+// where it was spent, wherever the refund came — the savings count the refund
+// as owed back from the expense's day — so neither year shows anything moving
+// between them: the Expenses list adds up to its headline, with nothing left
+// untracked.
 import 'package:drift/drift.dart' hide Column, isNotNull, isNull;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,11 +35,11 @@ void main() {
   // paid back in full on 20 January 2026. 2026: 220 on 10 January; 200 on
   // 10 February, 50 of it paid back by an 80 refund on the 20th.
   //
-  // 2026 to 10 March: 6,000 earned, the account grew by 6,060: −60 of
-  // expenses = 370 spent net (220 + 150), less 30 left of the February refund,
-  // less the 400 that came back for December.
-  // 2025: 36,000 earned, 35,500 saved: 500 of expenses = 100 spent, and the
-  // 400 that left in December and came back in January.
+  // 2026 to 10 March: 6,000 earned, the account grew by 6,060, 400 of it
+  // owed back since December: 340 of expenses = 370 spent net (220 + 150),
+  // less 30 left of the February refund.
+  // 2025: 36,000 earned, 35,500 in the account and 400 owed back for the
+  // shoes: 100 of expenses, the groceries of June.
   Future<void> seed() async {
     await h.seed();
     Future<int> categoryId(String key) async => (await (h.db.select(h.db.categories)..where((c) => c.key.equals(key))).getSingle()).id;
@@ -90,21 +90,21 @@ void main() {
 
   Finder inKey(String key, String text) => find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
-  testWidgets("the refund's year: the refund of another year's expense is its own line, the list adds up to the Expenses", (tester) async {
+  testWidgets("the refund's year: the refund of another year's expense is no refund of it, the list adds up to the Expenses", (tester) async {
     await seed();
     await h.pump(tester);
     try {
       await h.openTab(tester, 'Cash Flow');
       await tap(tester, find.byKey(const Key('cfSpan:year')));
-      expect(inKey('sankeyNode:refundsForOtherPeriods', s.sankeyRefundsForOtherPeriods), findsOneWidget);
       expect(find.byKey(const Key('sankeyNode:untrackedIncome')), findsNothing);
       expect(find.byKey(const Key('sankeyNode:grp:untracked')), findsNothing);
-      // The node lists the refund that came for December.
-      await tester.ensureVisible(find.byKey(const Key('sankeyNode:refundsForOtherPeriods')));
+      // The refunds node lists what is left of the February refund; all of the
+      // January one paid December's shoes back.
+      await tester.ensureVisible(find.byKey(const Key('sankeyNode:refunds')));
       await h.settle(tester);
-      await tap(tester, find.byKey(const Key('sankeyNode:refundsForOtherPeriods')));
-      expect(find.byKey(ValueKey('sankeyTx:${ids['SHOES RETURNED 2026-01-20']}')), findsOneWidget);
-      expect(find.byKey(ValueKey('sankeyTx:${ids['PARTIAL REFUND 2026-02-20']}')), findsNothing, reason: 'its expense is of this year');
+      await tap(tester, find.byKey(const Key('sankeyNode:refunds')));
+      expect(find.byKey(ValueKey('sankeyTx:${ids['PARTIAL REFUND 2026-02-20']}')), findsOneWidget);
+      expect(find.byKey(ValueKey('sankeyTx:${ids['SHOES RETURNED 2026-01-20']}')), findsNothing, reason: 'its expense is of 2025');
       await tester.tapAt(const Offset(10, 10));
       await h.settle(tester);
 
@@ -127,15 +127,12 @@ void main() {
       await h.settle(tester);
 
       await tap(tester, find.byKey(const Key('cfExpensesCard')));
-      expect(inKey('cfStatTotal', money.format(-60)), findsOneWidget);
+      expect(inKey('cfStatTotal', money.format(340)), findsOneWidget);
       expect(inKey('cfSpendingCategory:$groceries', money.format(370)), findsOneWidget, reason: '220 + 200 − 50 back');
       expect(inKey('cfExpensesCategories', money.format(370)), findsOneWidget);
       expect(inKey('cfExpensesRefunds', money.format(-30)), findsOneWidget, reason: 'what is left of the February refund');
-      expect(inKey('cfExpensesRefundsForOtherPeriods', s.sankeyRefundsForOtherPeriods), findsOneWidget);
-      expect(inKey('cfExpensesRefundsForOtherPeriods', money.format(-400)), findsOneWidget);
-      expect(find.byKey(const Key('cfExpensesRefundedInOtherPeriods')), findsNothing);
       expect(find.byKey(const Key('cfExpensesUntracked')), findsNothing, reason: 'nothing is left untracked');
-      expect(inKey('cfExpensesTotalRow', money.format(-60)), findsOneWidget);
+      expect(inKey('cfExpensesTotalRow', money.format(340)), findsOneWidget);
     } finally {
       await h.unmount(tester);
     }
@@ -202,7 +199,6 @@ void main() {
       expect(inKey('cfStatTotal', money.format(-59.11)), findsOneWidget);
       expect(inKey('cfSpendingCategory:$groceries', money.format(50)), findsOneWidget, reason: 'the 300 came back in the payslip');
       expect(inKey('cfExpensesRefunds', money.format(-109.11)), findsOneWidget, reason: 'what is left of the payslip refund');
-      expect(find.byKey(const Key('cfExpensesRefundsForOtherPeriods')), findsNothing, reason: 'both in the same year');
       expect(find.byKey(const Key('cfExpensesUntracked')), findsNothing);
       expect(inKey('cfExpensesTotalRow', money.format(-59.11)), findsOneWidget);
     } finally {
@@ -234,22 +230,19 @@ void main() {
     }
   });
 
-  testWidgets("the expense's year: what came back in another year is its own line, no untracked expense", (tester) async {
+  testWidgets("the expense's year: the expense paid back in another year is no expense of it, nothing untracked", (tester) async {
     await seed();
     await h.pump(tester);
     try {
       await h.openTab(tester, 'Cash Flow');
       await h.pickYear(tester, 2025);
-      expect(inKey('sankeyNode:refundedInOtherPeriods', s.sankeyRefundedInOtherPeriods), findsOneWidget);
       expect(find.byKey(const Key('sankeyNode:grp:untracked')), findsNothing);
 
       await tap(tester, find.byKey(const Key('cfExpensesCard')));
-      expect(inKey('cfStatTotal', money.format(500)), findsOneWidget);
+      expect(inKey('cfStatTotal', money.format(100)), findsOneWidget);
       expect(inKey('cfSpendingCategory:$groceries', money.format(100)), findsOneWidget, reason: 'the 400 came back: none of it is spent');
-      expect(inKey('cfExpensesRefundedInOtherPeriods', s.sankeyRefundedInOtherPeriods), findsOneWidget);
-      expect(inKey('cfExpensesRefundedInOtherPeriods', money.format(400)), findsOneWidget);
       expect(find.byKey(const Key('cfExpensesUntracked')), findsNothing);
-      expect(inKey('cfExpensesTotalRow', money.format(500)), findsOneWidget);
+      expect(inKey('cfExpensesTotalRow', money.format(100)), findsOneWidget);
     } finally {
       await h.unmount(tester);
     }

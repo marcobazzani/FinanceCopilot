@@ -53,6 +53,13 @@ int ledgerDayKey(DateTime d) => DateTime(d.year, d.month, d.day).millisecondsSin
 /// day the refund came, [expenseDay] the day the expense was paid.
 typedef EventRefund = ({int eventId, DateTime day, DateTime expenseDay, double amount, String currency});
 
+/// A refund the user linked to an expense no event accounts for: owed back
+/// from the day the expense was paid ([expenseDay]) until the day it came
+/// ([day]). The savings count it where the expense was spent, so the expense
+/// is net on its own day and the refund moves nothing when it comes. [amount]
+/// is the link's, in [currency], the expense's.
+typedef OwedRefund = ({DateTime day, DateTime expenseDay, double amount, String currency});
+
 /// How the ledger explains its rows. Resolved over the whole ledger and read
 /// by every view (each account's ledger, All accounts, categorization,
 /// spending), so that a row is explained the same way everywhere.
@@ -95,6 +102,14 @@ class LedgerResolution {
     for (final a in offsets.applied)
       if (adjustmentEvents[a.expense.id] case final eventId?)
         (eventId: eventId, day: a.refundDay, expenseDay: a.expense.valueDate, amount: a.link.amount, currency: a.expense.currency),
+  ];
+
+  /// The refunds linked to expenses no event accounts for, one per link (see
+  /// [OwedRefund]); those of an event's expenses are its [eventRefunds].
+  List<OwedRefund> get owedRefunds => [
+    for (final a in offsets.applied)
+      if (!adjustmentEvents.containsKey(a.expense.id))
+        (day: a.refundDay, expenseDay: a.expense.valueDate, amount: a.link.amount, currency: a.expense.currency),
   ];
 }
 

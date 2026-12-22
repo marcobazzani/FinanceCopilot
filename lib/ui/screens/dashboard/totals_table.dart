@@ -323,6 +323,7 @@ class _SummaryTotalsTableState extends ConsumerState<_SummaryTotalsTable> {
     'income_adj_events:': Icons.receipt_long,
     'ephemeral_inflow_value:': Icons.credit_card,
     'ephemeral_inflow_events:': Icons.credit_card,
+    'refunds_owed:': Icons.replay,
   };
 
   static IconData _iconForSeriesKey(String key) {

@@ -37,6 +37,12 @@ class AllSeriesData {
   final List<ChartSeries> adjustments; // key: "adjustment_value/events:<id>"  — outflow events
   final List<ChartSeries> incomeAdjustments; // key: "income_adj_value/events:<id>"  — non-ephemeral inflow events
   final List<ChartSeries> ephemeralInflows; // key: "ephemeral_inflow_value/events:<id>" — line-of-credit inflows
+
+  /// The refunds linked to expenses, owed back from each expense's day until
+  /// the refund came (see [OwedRefund]); key: "refunds_owed:0". Part of the
+  /// Saving total only: what is owed back is no cash yet. Empty when no
+  /// refund is linked to an expense.
+  final List<ChartSeries> refundsOwed;
   final String baseCurrency;
 
   /// Accounts whose balance is in a currency without any rate to
@@ -62,6 +68,7 @@ class AllSeriesData {
     required this.adjustments,
     required this.incomeAdjustments,
     required this.ephemeralInflows,
+    this.refundsOwed = const [],
     required this.baseCurrency,
     this.excludedAccountIds = const {},
     this.excludedAdjustmentIds = const {},
@@ -77,6 +84,7 @@ class AllSeriesData {
     ...adjustments,
     ...incomeAdjustments,
     ...ephemeralInflows,
+    ...refundsOwed,
   ];
 
   /// Series composing the Cash chart: accounts + adjustments + ephemeral
@@ -89,8 +97,9 @@ class AllSeriesData {
   ];
 
   /// Series composing the Saving chart: accounts + invested + adjustments
-  /// + non-ephemeral inflow adjustments. Ephemeral inflows are excluded.
-  List<ChartSeries> get savingSeries => [...accounts, ...assetInvested, ...adjustments, ...incomeAdjustments];
+  /// + non-ephemeral inflow adjustments + the refunds owed back. Ephemeral
+  /// inflows are excluded.
+  List<ChartSeries> get savingSeries => [...accounts, ...assetInvested, ...adjustments, ...incomeAdjustments, ...refundsOwed];
 
   static ChartSeries _negate(ChartSeries s) => ChartSeries(
     key: s.key,

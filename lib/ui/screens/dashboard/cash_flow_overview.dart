@@ -1871,30 +1871,6 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
           onTap: null,
         ));
       }
-      // A refund linked to an expense of another period: the expense counts
-      // net where it was spent, the money moved in both.
-      if (st.spending.refundsForOtherPeriods >= 0.5) {
-        footer.add((
-          key: const Key('cfExpensesRefundsForOtherPeriods'),
-          avatar: RowIconBadge(icon: Icons.replay, color: Colors.teal.shade200, tint: 0.15),
-          title: s.sankeyRefundsForOtherPeriods,
-          subtitle: s.cfRefundsForOtherPeriodsNote,
-          amount: -st.spending.refundsForOtherPeriods,
-          share: null,
-          onTap: null,
-        ));
-      }
-      if (st.spending.refundedInOtherPeriods >= 0.5) {
-        footer.add((
-          key: const Key('cfExpensesRefundedInOtherPeriods'),
-          avatar: RowIconBadge(icon: Icons.schedule, color: Colors.teal.shade200, tint: 0.15),
-          title: s.sankeyRefundedInOtherPeriods,
-          subtitle: s.cfRefundedInOtherPeriodsNote,
-          amount: st.spending.refundedInOtherPeriods,
-          share: null,
-          onTap: null,
-        ));
-      }
       if (st.untracked.abs() >= 0.5) {
         footer.add((
           key: const Key('cfExpensesUntracked'),

@@ -17,8 +17,9 @@ class RefundPick {
 
 /// Opens All accounts, with its filters, on the expenses [source] can pay
 /// back, to pick them; the refund is all of what is left of it, unless told
-/// less. An inflow carrying a payslip's refund record is that record. Says so
-/// instead when nothing is left of the refund.
+/// less. An insurance refund can list only the expenses it pays back under a
+/// coverage ([_RefundCoverageFilter]). An inflow carrying a payslip's refund
+/// record is that record. Says so instead when nothing is left of the refund.
 Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource source) async {
   final s = ref.read(appStringsProvider);
   final offsets = ref.read(expenseOffsetServiceProvider);
@@ -64,6 +65,32 @@ Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource 
   return (cents: cents, error: null);
 }
 
+/// The refund amount typed ([text]) in cents, when it can be used: null while
+/// it is missing or wrong (see [_readRefundPart]).
+int? _usableRefundPart(String text, {required double left, required String locale, required AppStrings s}) {
+  final read = _readRefundPart(text, left: left, locale: locale, s: s);
+  return read.error == null && read.cents > 0 ? read.cents : null;
+}
+
+/// The share covered typed in the coverage filter ([text], in [locale]), in
+/// percent, and what is wrong with it (null when nothing is): more than 0, at
+/// most 100.
+({double? percent, String? error}) _readCoveredPercent(String text, {required String locale, required AppStrings s}) {
+  final value = fmt.readOptionalNumber(text, locale: locale).value;
+  if (value == null || value <= 0 || value > 100) return (percent: null, error: s.refundCoveredInvalid);
+  return (percent: value, error: null);
+}
+
+/// The deductible typed in the coverage filter ([text], in [locale]), in
+/// cents, and what is wrong with it (null when nothing is: an empty field is
+/// no deductible).
+({int? cents, String? error}) _readDeductible(String text, {required String locale, required AppStrings s}) {
+  final read = fmt.readOptionalNumber(text, locale: locale);
+  final cents = ((read.value ?? 0) * 100).round();
+  if (read.invalid || cents < 0) return (cents: null, error: s.invalidNumber);
+  return (cents: cents, error: null);
+}
+
 /// What the refund gives each of [picked], in cents: oldest first, each what
 /// is left of it to come back ([leftOf]), while the [refund] lasts.
 Map<int, int> _allocateRefund(List<Transaction> picked, int refund, int Function(Transaction) leftOf) {
@@ -98,6 +125,35 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     if (pick == null) return '';
     final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
     return fmt.editableFigure(pick.left, fmt.amountFormat(locale), locale: locale);
+  }
+
+  /// The coverage the listed expenses are paid back under, and the refund
+  /// amount they are matched against, in cents: null while the filter is
+  /// off, or while the refund amount cannot be read.
+  ({RefundCoverage coverage, int refundCents})? _appliedCoverage() {
+    final pick = widget.refundOf;
+    final coverage = _coverage;
+    if (pick == null || coverage == null) return null;
+    final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
+    final refund = _usableRefundPart(_refundPartCtrl.text, left: pick.left, locale: locale, s: ref.read(appStringsProvider));
+    return refund == null ? null : (coverage: coverage, refundCents: refund);
+  }
+
+  /// The rows the picker lists: those the refund can pay back
+  /// ([_refundable]) and, under a coverage, only the expenses the coverage
+  /// pays the refund amount back of (of their whole amount). Kept while none
+  /// of them changes.
+  List<Transaction> _listedForRefund(List<Transaction> transactions, LedgerResolution? resolution) {
+    final refundable = _refundable(transactions, resolution);
+    final applied = _appliedCoverage();
+    if (applied == null) return refundable;
+    if (identical(_memoCoverSource, refundable) && _memoCoverKey == applied) return _memoCovered!;
+    _memoCoverSource = refundable;
+    _memoCoverKey = applied;
+    return _memoCovered = [
+      for (final t in refundable)
+        if (applied.coverage.matches(expenseCents: (-t.amount * 100).round(), refundCents: applied.refundCents)) t,
+    ];
   }
 
   /// The refund amount set to [cents], as the bar offers it.
@@ -155,53 +211,235 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
 
 /// The top of the picker: the refund amount, all of what is left of the
 /// refund unless told less (masked: position size, what is still free of
-/// it); a payslip's refund says it is that record.
+/// it); a payslip's refund says it is that record. Under it, the coverage
+/// filter of an insurance refund ([onCoverageChanged]: the coverage it sets).
 class _RefundPickHeader extends StatelessWidget {
   final RefundPick pick;
   final TextEditingController part;
   final String locale;
   final AppStrings s;
-  const _RefundPickHeader({required this.pick, required this.part, required this.locale, required this.s});
+  final ValueChanged<RefundCoverage?> onCoverageChanged;
+  const _RefundPickHeader({required this.pick, required this.part, required this.locale, required this.s, required this.onCoverageChanged});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final money = fmt.currencyFormat(locale, currencySymbol(pick.currency));
-    return ListenableBuilder(
-      listenable: part,
-      builder: (context, _) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 220,
-            child: TextField(
-              key: const Key('refundPart'),
-              controller: part,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                isDense: true,
-                border: const OutlineInputBorder(),
-                labelText: s.refundPartLabel,
-                errorText: _readRefundPart(part.text, left: pick.left, locale: locale, s: s).error,
-                helper: PrivacySentence(s.refundPartFree(privacySlot(0)), figures: [money.format(pick.left)], key: const Key('refundPartFree')),
-              ),
-            ),
-          ),
-          if (pick.payslipDay case final day?) ...[
-            const SizedBox(width: 12),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  s.refundFromPayslip(fmt.shortDateFormat(locale).format(day)),
-                  key: const Key('refundFromPayslip'),
-                  style: theme.textTheme.bodyMedium,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListenableBuilder(
+          listenable: part,
+          builder: (context, _) => Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 220,
+                child: TextField(
+                  key: const Key('refundPart'),
+                  controller: part,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    labelText: s.refundPartLabel,
+                    errorText: _readRefundPart(part.text, left: pick.left, locale: locale, s: s).error,
+                    helper: PrivacySentence(
+                      s.refundPartFree(privacySlot(0)),
+                      figures: [money.format(pick.left)],
+                      key: const Key('refundPartFree'),
+                    ),
+                  ),
                 ),
               ),
+              if (pick.payslipDay case final day?) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      s.refundFromPayslip(fmt.shortDateFormat(locale).format(day)),
+                      key: const Key('refundFromPayslip'),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        _RefundCoverageFilter(pick: pick, part: part, locale: locale, s: s, onChanged: onCoverageChanged),
+      ],
+    );
+  }
+}
+
+/// The coverage filter of an insurance refund, which pays back a share of an
+/// expense with at least a deductible not covered ([RefundCoverage]): once
+/// turned on, it looks for the expense the refund amount ([part]) is of —
+/// 80 at 80% is of 100, 80 at 100% with a deductible of 100 is of 180 — and
+/// only the expenses within ±0.10 of it are listed. It says which expense it
+/// looks for (masked: position size, like the refund it comes from); the
+/// share and the deductible are terms of a policy, never masked. It starts
+/// at 80% covered and no deductible; the usual shares and deductibles are a
+/// tap away, any other is typed beside them. [onChanged] gets the coverage:
+/// null while off, or while a figure cannot be read (the field says why).
+class _RefundCoverageFilter extends StatefulWidget {
+  final RefundPick pick;
+  final TextEditingController part;
+  final String locale;
+  final AppStrings s;
+  final ValueChanged<RefundCoverage?> onChanged;
+  const _RefundCoverageFilter({required this.pick, required this.part, required this.locale, required this.s, required this.onChanged});
+
+  @override
+  State<_RefundCoverageFilter> createState() => _RefundCoverageFilterState();
+}
+
+class _RefundCoverageFilterState extends State<_RefundCoverageFilter> {
+  var _on = false;
+  late final _shareFigure = NumberFormat.decimalPattern(widget.locale);
+  late final _percentCtrl = TextEditingController(text: _percentText(RefundCoverage.defaultPercent));
+  late final _deductibleCtrl = TextEditingController(text: _deductibleText(0));
+
+  String _percentText(double percent) => fmt.editableFigure(percent, _shareFigure, locale: widget.locale);
+
+  String _deductibleText(int cents) => fmt.editableFigure(cents / 100, fmt.amountFormat(widget.locale), locale: widget.locale);
+
+  @override
+  void dispose() {
+    _percentCtrl.dispose();
+    _deductibleCtrl.dispose();
+    super.dispose();
+  }
+
+  /// The coverage the fields say, while on and both can be read.
+  RefundCoverage? _coverage() {
+    if (!_on) return null;
+    final percent = _readCoveredPercent(_percentCtrl.text, locale: widget.locale, s: widget.s).percent;
+    final deductible = _readDeductible(_deductibleCtrl.text, locale: widget.locale, s: widget.s).cents;
+    return percent == null || deductible == null ? null : RefundCoverage(percent: percent, deductibleCents: deductible);
+  }
+
+  void _changed() {
+    setState(() {});
+    widget.onChanged(_coverage());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    final theme = Theme.of(context);
+    final money = fmt.currencyFormat(widget.locale, currencySymbol(widget.pick.currency));
+    final share = NumberFormat.percentPattern(widget.locale)..maximumFractionDigits = 2;
+    final percent = _readCoveredPercent(_percentCtrl.text, locale: widget.locale, s: s);
+    final deductible = _readDeductible(_deductibleCtrl.text, locale: widget.locale, s: s);
+    final coverage = _coverage();
+
+    // A label, the presets, and the field a figure of one's own is typed in.
+    Widget terms(String label, List<Widget> presets, Widget field) => Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SizedBox(width: 96, child: Text(label, style: theme.textTheme.labelLarge)),
+        ...presets,
+        SizedBox(width: 140, child: field),
+      ],
+    );
+    InputDecoration figure(String? error, {String? suffix}) =>
+        InputDecoration(isDense: true, border: const OutlineInputBorder(), suffixText: suffix, errorText: error);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FilterChip(
+          key: const Key('refundCoverageToggle'),
+          avatar: const Icon(Icons.health_and_safety_outlined, size: 18),
+          label: Text(s.refundCoverageFilter),
+          selected: _on,
+          onSelected: (on) {
+            _on = on;
+            _changed();
+          },
+          visualDensity: VisualDensity.compact,
+        ),
+        if (_on) ...[
+          const SizedBox(height: 8),
+          terms(
+            s.refundCoveredLabel,
+            [
+              for (final p in RefundCoverage.percentPresets)
+                ChoiceChip(
+                  key: ValueKey('refundCovered_${p.round()}'),
+                  label: Text(share.format(p / 100)),
+                  selected: percent.percent == p,
+                  onSelected: (_) {
+                    _percentCtrl.text = _percentText(p);
+                    _changed();
+                  },
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+            TextField(
+              key: const Key('refundCoveredPercent'),
+              controller: _percentCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: figure(percent.error, suffix: '%'),
+              onChanged: (_) => _changed(),
             ),
-          ],
+          ),
+          const SizedBox(height: 6),
+          terms(
+            s.refundDeductibleLabel,
+            [
+              for (final cents in RefundCoverage.deductiblePresetsCents)
+                ChoiceChip(
+                  key: ValueKey('refundDeductible_${cents ~/ 100}'),
+                  label: Text(money.format(cents / 100)),
+                  selected: deductible.cents == cents,
+                  onSelected: (_) {
+                    _deductibleCtrl.text = _deductibleText(cents);
+                    _changed();
+                  },
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+            TextField(
+              key: const Key('refundDeductible'),
+              controller: _deductibleCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: figure(deductible.error, suffix: currencySymbol(widget.pick.currency)),
+              onChanged: (_) => _changed(),
+            ),
+          ),
+          if (coverage != null)
+            // The expense it looks for, as the refund amount is typed.
+            ListenableBuilder(
+              listenable: widget.part,
+              builder: (context, _) {
+                final refund = _usableRefundPart(widget.part.text, left: widget.pick.left, locale: widget.locale, s: s);
+                if (refund == null) return const SizedBox.shrink();
+                final minimum = coverage.deductibleCents == 0
+                    ? null
+                    : s.refundCoverageMinimum(
+                        coverage.percent == 100 ? null : share.format((100 - coverage.percent) / 100),
+                        money.format(coverage.deductibleCents / 100),
+                      );
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: PrivacySentence(
+                    s.refundCoverageSearch(privacySlot(0), money.format(RefundCoverage.toleranceCents / 100), minimum),
+                    figures: [money.format(coverage.expenseCentsFor(refund) / 100)],
+                    key: const Key('refundCoverageSearch'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                );
+              },
+            ),
         ],
-      ),
+      ],
     );
   }
 }

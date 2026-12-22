@@ -170,6 +170,14 @@ class _ChartEditorDialogState extends ConsumerState<_ChartEditorDialog> {
                 onToggleGroup: _toggleGroup,
                 s: s,
               ),
+
+              for (final ser in d.refundsOwed)
+                CheckboxListTile(
+                  dense: true,
+                  title: Text(ser.name, style: const TextStyle(fontSize: 13)),
+                  value: _selected.contains(ser.key),
+                  onChanged: (_) => _toggleKey(ser.key),
+                ),
             ],
           ),
         ),

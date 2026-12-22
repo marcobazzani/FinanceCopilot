@@ -168,11 +168,11 @@ class _PeriodStats {
   /// saving plans; the refunds received back; and what no transaction shows
   /// (expenses − spending + refunds: positive, expenses the ledger lacks;
   /// negative, spending no income record accounts for). A refund linked to
-  /// an expense of another period moves money between the two
-  /// ([SpendingPeriod.refundedInOtherPeriods]): it is no untracked figure.
+  /// an expense is in neither: the ledger counts the expense net, the
+  /// savings count the refund where the expense was spent.
   final double spent;
   final double refunds;
-  double get untracked => expenses - spent - spending.refundedInOtherPeriods + refunds + spending.refundsForOtherPeriods;
+  double get untracked => expenses - spent + refunds;
 
   /// Against the same days of the other period; null without a comparison.
   final ComparedFigure? expensesVs;

@@ -8,6 +8,8 @@ final _allSeriesLog = getLogger('AllSeriesData');
 
 final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
   final db = ref.watch(databaseProvider);
+  // The name of the refunds owed series (see REFUNDS OWED).
+  final strings = ref.watch(appStringsProvider);
   final baseCurrency = await ref.watch(baseCurrencyProvider.future);
   final defaultTaxRate = await ref.watch(defaultTaxRateProvider.future);
   final rateService = ref.watch(exchangeRateServiceProvider);
@@ -198,16 +200,26 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
     }
   }
 
-  // The refunds the user linked to expenses an event accounts for (a credit
-  // line's drawdown, an event's purchase): part of what the event cost came
-  // back. As of a past day, a refund or its expense after it is not there yet.
+  // The refunds the user linked to expenses, from one read of the ledger. Those
+  // of expenses an event accounts for (a credit line's drawdown, an event's
+  // purchase) are part of what the event cost that came back. As of a past
+  // day, a refund or its expense after it is not there yet.
+  final ledger = await ref.watch(ledgerSnapshotProvider.future);
   final eventRefunds = <int, List<EventRefund>>{};
   if (activeEvents.isNotEmpty) {
-    for (final r in (await ref.watch(ledgerSnapshotProvider.future)).eventRefunds) {
+    for (final r in ledger.eventRefunds) {
       final dayKey = toDayKey(r.day);
       if (!includeDayKey(dayKey) || !includeDayKey(toDayKey(r.expenseDay))) continue;
       eventRefunds.putIfAbsent(r.eventId, () => []).add(r);
       allDayKeys.add(dayKey);
+    }
+  }
+  // Those of any other expense are owed back from the expense's day until
+  // they come (REFUNDS OWED, below): each side counts once it has happened.
+  final owedRefunds = ledger.owedRefunds;
+  for (final r in owedRefunds) {
+    for (final day in [r.expenseDay, r.day]) {
+      if (includeDayKey(toDayKey(day))) allDayKeys.add(toDayKey(day));
     }
   }
 
@@ -712,6 +724,44 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
     }
   }
 
+  // ════════════════════════════════════════════════
+  // 4. REFUNDS OWED — a refund linked to an expense counts where the expense
+  // was spent: owed back from the expense's day (+), it lands in an account
+  // the day it comes and is owed no more (−). The Saving total then counts
+  // the expense net on its own day and does not move when the refund comes.
+  // A side past the as-of day has not happened yet. Converted like any
+  // adjustment: a day without a rate draws no spot.
+  // ════════════════════════════════════════════════
+  final owedByCurrency = <String, Map<int, double>>{};
+  for (final r in owedRefunds) {
+    final deltas = owedByCurrency.putIfAbsent(r.currency, () => {});
+    for (final (day, amount) in [(r.expenseDay, r.amount), (r.day, -r.amount)]) {
+      final dayKey = toDayKey(day);
+      if (includeDayKey(dayKey)) deltas[dayKey] = (deltas[dayKey] ?? 0) + amount;
+    }
+  }
+  final refundsOwedSeries = <ChartSeries>[];
+  if (owedByCurrency.values.any((deltas) => deltas.isNotEmpty)) {
+    final byCurrency = <List<FlSpot>>[];
+    for (final MapEntry(key: currency, value: deltas) in owedByCurrency.entries) {
+      final spots = await buildSpots(deltas, currency);
+      if (deltas.isNotEmpty && spots.isEmpty) {
+        _allSeriesLog.warning('refunds owed in $currency: no $currency/$baseCurrency rate - left out of every total');
+      }
+      byCurrency.add(spots);
+    }
+    refundsOwedSeries.add(
+      ChartSeries(
+        key: 'refunds_owed:0',
+        name: strings.refundsOwedSeries,
+        color: _chartColors[colorIdx % _chartColors.length],
+        spots: extendSingleSpotCarryForward(buildTotalSpots(byCurrency), firstDate: firstDate, endDayKey: sortedDays.last),
+        isDashed: true,
+      ),
+    );
+    colorIdx++;
+  }
+
   return AllSeriesData(
     firstDate: firstDate,
     accounts: accountSeries,
@@ -722,6 +772,7 @@ final allSeriesDataProvider = FutureProvider<AllSeriesData?>((ref) async {
     adjustments: adjustmentSeries,
     incomeAdjustments: incomeAdjSeries,
     ephemeralInflows: ephemeralInflowSeries,
+    refundsOwed: refundsOwedSeries,
     baseCurrency: baseCurrency,
     excludedAccountIds: excludedAccountIds,
     excludedAdjustmentIds: excludedAdjustmentIds,
@@ -1031,12 +1082,7 @@ final _spendingByCategoryProvider = FutureProvider<SpendingByCategoryData>((ref)
     // The ledger's "Saving for X" rows: what the spread saving plans set
     // aside, which the yearly savings already went down by.
     savingItems: resolveSavingItems(transactions: txs, adjustments: adjustments, offsets: offsetInputs),
-    // Each expense net of the refunds linked to it; a refund of one an event
-    // accounts for (a credit line's drawdown) is outside the cash flow.
+    // Each expense net of the refunds linked to it, where it was spent.
     offsets: ledger.offsets,
-    accountedElsewhere: {
-      for (final e in ledger.roles.entries)
-        if (e.value == LedgerRole.adjustment) e.key,
-    },
   );
 });

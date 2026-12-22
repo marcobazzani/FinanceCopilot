@@ -49,7 +49,9 @@ class MerchantSpending {
 /// What one period — a year, or one month of it — spent per category, got
 /// back in refunds, moved between the user's own instruments and set aside in
 /// spread saving plans, in base currency (positive numbers). Category `null`
-/// = uncategorized.
+/// = uncategorized. An expense counts net of the refunds linked to it, here
+/// where it was spent, wherever they came: the savings count those refunds
+/// as owed back from the expense's day, so the period's expenses do as well.
 class SpendingPeriod {
   /// (categoryId | null) → total spent.
   final Map<int?, double> byCategory;
@@ -74,19 +76,6 @@ class SpendingPeriod {
   /// ledger cannot say where cash was spent).
   final Map<String, MerchantSpending> merchants;
 
-  /// What came back, in another period, for expenses of this one: the
-  /// expenses count net of it here ([byCategory]), but the money left in
-  /// this period. The expenses it is part of, and the refunds of other
-  /// periods' expenses that came in this one: those count as no refund of
-  /// this period ([refunds]), their expense is net where it was spent.
-  final double refundedInOtherPeriods;
-  final List<int> refundedInOtherPeriodsIds;
-  final double refundsForOtherPeriods;
-
-  /// The refund inflows of [refundsForOtherPeriods] (a payslip's refund is no
-  /// transaction: it is not among them).
-  final List<int> refundsForOtherPeriodsIds;
-
   const SpendingPeriod({
     this.byCategory = const {},
     this.idsByCategory = const {},
@@ -95,10 +84,6 @@ class SpendingPeriod {
     this.transfersExcluded = 0,
     this.savingPlans = const [],
     this.merchants = const {},
-    this.refundedInOtherPeriods = 0,
-    this.refundedInOtherPeriodsIds = const [],
-    this.refundsForOtherPeriods = 0,
-    this.refundsForOtherPeriodsIds = const [],
   });
 
   /// A period without any row.
@@ -138,20 +123,6 @@ typedef SpendingEntry = ({
   ({int eventId, String name})? plan,
   int? accountId,
   String currency,
-});
-
-/// A refund linked to an expense, in base currency on each side's own day:
-/// what tells a period whose expense came back in another period, or whose
-/// refund paid another period's expense back. A side past the as-of day has
-/// no day (it is in no period yet); a side without a rate that day has no
-/// amount (left out, as its row is, and counted).
-typedef RefundTimingEntry = ({
-  DateTime? expenseDay,
-  DateTime? refundDay,
-  double? atExpense,
-  double? atRefund,
-  int expenseId,
-  int? refundTransactionId,
 });
 
 /// Spending per category, per year and per month, in base currency (positive
@@ -201,9 +172,6 @@ class SpendingByCategoryData {
   /// expenses it was linked to are taken out.
   final List<({DateTime day, double amount, int id})> refundEntries;
 
-  /// The refunds linked to expenses (see [RefundTimingEntry]).
-  final List<RefundTimingEntry> refundTiming;
-
   /// The refunds linked to expenses that the figures count (see
   /// [aggregateSpendingByCategory]): what a row of them counts for.
   final OffsetResolution offsets;
@@ -217,47 +185,8 @@ class SpendingByCategoryData {
     this.monthly = const {},
     this.entries = const [],
     this.refundEntries = const [],
-    this.refundTiming = const [],
     this.offsets = OffsetResolution.empty,
   });
-
-  /// [SpendingPeriod.refundedInOtherPeriods] and
-  /// [SpendingPeriod.refundsForOtherPeriods] of the period [contains] tells,
-  /// a day at a time; [shareOf] weighs a day's figures (1 by default).
-  SpendingPeriod _withRefundTiming(SpendingPeriod p, bool Function(DateTime day) contains, {double Function(DateTime day)? shareOf}) {
-    var refundedElsewhere = 0.0, forElsewhere = 0.0;
-    final refundedIds = <int>{}, forIds = <int>{};
-    for (final e in refundTiming) {
-      final (expenseDay, refundDay) = (e.expenseDay, e.refundDay);
-      final expenseIn = expenseDay != null && contains(expenseDay);
-      final refundIn = refundDay != null && contains(refundDay);
-      if (expenseIn && !refundIn) {
-        if (e.atExpense case final v?) {
-          refundedElsewhere += v * (shareOf?.call(expenseDay) ?? 1);
-          refundedIds.add(e.expenseId);
-        }
-      } else if (refundIn && !expenseIn) {
-        if (e.atRefund case final v?) {
-          forElsewhere += v * (shareOf?.call(refundDay) ?? 1);
-          if (e.refundTransactionId case final id?) forIds.add(id);
-        }
-      }
-    }
-    if (refundedElsewhere == 0 && forElsewhere == 0) return p;
-    return SpendingPeriod(
-      byCategory: p.byCategory,
-      idsByCategory: p.idsByCategory,
-      refunds: p.refunds,
-      refundIds: p.refundIds,
-      transfersExcluded: p.transfersExcluded,
-      savingPlans: p.savingPlans,
-      merchants: p.merchants,
-      refundedInOtherPeriods: refundedElsewhere,
-      refundedInOtherPeriodsIds: refundedIds.toList(),
-      refundsForOtherPeriods: forElsewhere,
-      refundsForOtherPeriodsIds: forIds.toList(),
-    );
-  }
 
   /// The refunds received from [from] to [to], both included.
   double refundsBetween(DateTime from, DateTime to) =>
@@ -290,8 +219,7 @@ class SpendingByCategoryData {
 
   /// What the days [from] to [to] spent, per category, merchant and saving
   /// plan: the same sums as a month's, over any run of days.
-  SpendingPeriod sumOfDays(DateTime from, DateTime to) =>
-      _withRefundTiming(_sumOf(entriesBetween(from, to)), (d) => !d.isBefore(from) && !d.isAfter(to));
+  SpendingPeriod sumOfDays(DateTime from, DateTime to) => _sumOf(entriesBetween(from, to));
 
   /// The entries of every run of days in [ranges] (each end included), in
   /// the order given.
@@ -303,10 +231,7 @@ class SpendingByCategoryData {
 
   /// What the runs of days in [ranges] spent together, summed as
   /// [sumOfDays] sums one run: the days a period is compared against.
-  SpendingPeriod sumOfRanges(Iterable<({DateTime start, DateTime end})> ranges) {
-    final all = ranges.toList();
-    return _withRefundTiming(_sumOf(entriesIn(all)), (d) => all.any((r) => !d.isBefore(r.start) && !d.isAfter(r.end)));
-  }
+  SpendingPeriod sumOfRanges(Iterable<({DateTime start, DateTime end})> ranges) => _sumOf(entriesIn(ranges));
 
   static SpendingPeriod _sumOf(Iterable<SpendingEntry> entries) {
     final sums = _PeriodSums();
@@ -342,10 +267,7 @@ class SpendingByCategoryData {
   }
 
   /// What [year] spent — or its [month] (1–12), when given.
-  SpendingPeriod period(int year, [int? month]) => _withRefundTiming(
-    (month == null ? yearly[year] : monthly[(year, month)]) ?? SpendingPeriod.none,
-    (d) => d.year == year && (month == null || d.month == month),
-  );
+  SpendingPeriod period(int year, [int? month]) => (month == null ? yearly[year] : monthly[(year, month)]) ?? SpendingPeriod.none;
 
   /// What the [months] ((year, month) pairs) spent, summed into one period.
   /// A month in [shares] counts for that share of it (5/30 of it when set
@@ -374,19 +296,14 @@ class SpendingByCategoryData {
         merchants.putIfAbsent(merchant.key, () => _MerchantSums(merchant.key, merchant.name)).merge(merchant, share);
       }
     }
-    final picked = months.toSet();
-    return _withRefundTiming(
-      SpendingPeriod(
-        byCategory: byCategory,
-        idsByCategory: ids,
-        refunds: refunds,
-        refundIds: refundIds,
-        transfersExcluded: transfers,
-        savingPlans: plans.values.toList()..sort((a, b) => b.amount.compareTo(a.amount)),
-        merchants: {for (final e in merchants.entries) e.key: e.value.build()},
-      ),
-      (d) => picked.contains((d.year, d.month)),
-      shareOf: (d) => shares[(d.year, d.month)] ?? 1,
+    return SpendingPeriod(
+      byCategory: byCategory,
+      idsByCategory: ids,
+      refunds: refunds,
+      refundIds: refundIds,
+      transfersExcluded: transfers,
+      savingPlans: plans.values.toList()..sort((a, b) => b.amount.compareTo(a.amount)),
+      merchants: {for (final e in merchants.entries) e.key: e.value.build()},
     );
   }
 
@@ -497,11 +414,8 @@ class _PeriodSums {
 /// aside — is spending, like any outflow; a positive one brings money in
 /// and, like an uncategorized inflow, is not.
 ///
-/// [offsets]: each expense counts net of the refunds linked to it, each
-/// refund for what is left of it. A refund linked to an expense of
-/// [accountedElsewhere] (one an event accounts for, as a credit line's
-/// drawdown) is outside the cash flow as its expense is: it moves nothing
-/// between periods.
+/// [offsets]: each expense counts net of the refunds linked to it, where it
+/// was spent, each refund for what is left of it.
 Future<SpendingByCategoryData> aggregateSpendingByCategory({
   required List<Transaction> transactions,
   required Map<int, Category> categories,
@@ -512,7 +426,6 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
   Set<int> excludedIds = const {},
   List<SavingScheduleItem> savingItems = const [],
   OffsetResolution offsets = OffsetResolution.empty,
-  Set<int> accountedElsewhere = const {},
 }) async {
   final years = <int, _PeriodSums>{};
   final months = <(int, int), _PeriodSums>{};
@@ -613,36 +526,6 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
       currency: item.currency,
     ));
   }
-  // Each refund linked to an expense, in base currency on each side's day.
-  // A side without a rate is left out as its row is: counted once, with the
-  // rows (a payslip's refund once per record).
-  final refundTiming = <RefundTimingEntry>[];
-  final noRateIncomes = <int>{};
-  DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
-  for (final a in offsets.applied) {
-    final e = a.expense;
-    if (accountedElsewhere.contains(e.id)) continue;
-    final expenseCounts = !afterCutoff(e.valueDate), refundCounts = !afterCutoff(a.refundDay);
-    if (!expenseCounts && !refundCounts) continue;
-    final atExpense = expenseCounts ? await rateOn(e.currency, e.valueDate) : null;
-    final atRefund = refundCounts ? await rateOn(e.currency, a.refundDay) : null;
-    if (expenseCounts && atExpense == null && noRate.add(e.id)) fxExcluded++;
-    if (refundCounts && atRefund == null) {
-      final first = switch (a.link.refundTransactionId) {
-        final id? => noRate.add(id),
-        null => noRateIncomes.add(a.link.incomeId!),
-      };
-      if (first) fxExcluded++;
-    }
-    refundTiming.add((
-      expenseDay: expenseCounts ? dayOf(e.valueDate) : null,
-      refundDay: refundCounts ? dayOf(a.refundDay) : null,
-      atExpense: atExpense == null ? null : a.link.amount * atExpense,
-      atRefund: atRefund == null ? null : a.link.amount * atRefund,
-      expenseId: e.id,
-      refundTransactionId: a.link.refundTransactionId,
-    ));
-  }
   entries.sort((a, b) => a.day.compareTo(b.day));
   return SpendingByCategoryData(
     years: [
@@ -656,7 +539,6 @@ Future<SpendingByCategoryData> aggregateSpendingByCategory({
     baseCurrency: baseCurrency,
     entries: entries,
     refundEntries: refundEntries..sort((a, b) => a.day.compareTo(b.day)),
-    refundTiming: refundTiming,
     offsets: offsets,
   );
 }

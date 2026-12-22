@@ -75,6 +75,7 @@ class DefaultChartsExporter {
       'non_ephemeral_inflow_events': {for (final e in nonEphemeralInflows) 'income_adj_events:${e.id}'},
       'ephemeral_inflow_value': {for (final e in ephemeralInflows) 'ephemeral_inflow_value:${e.id}'},
       'ephemeral_inflow_events': {for (final e in ephemeralInflows) 'ephemeral_inflow_events:${e.id}'},
+      'refunds_owed': {'refunds_owed:0'},
     };
 
     // Categories competing for the same key prefix: prefer the more specific

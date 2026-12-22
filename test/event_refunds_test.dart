@@ -1,7 +1,8 @@
 // A refund linked to an expense an extraordinary event accounts for (a credit
 // line's drawdown, an event's purchase) is part of what the event cost coming
 // back: the ledger names it with the event, so the event's series can give it
-// back and the savings move no more than the expense did.
+// back and the savings move no more than the expense did. A refund of any
+// other expense is owed back from the expense's day until it came.
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/database/tables.dart';
 import 'package:finance_copilot/services/classification/ledger_roles.dart';
@@ -113,5 +114,22 @@ void main() {
     );
     expect(elsewhere.adjustmentEvents, isEmpty);
     expect(elsewhere.eventRefunds, isEmpty);
+  });
+
+  test("a refund of an expense no event accounts for is owed back from the expense's day until it came, one per link", () {
+    final record = Income(id: 7, date: payslip, valueDate: payslip, amount: 300, type: IncomeType.refund, currency: 'EUR', createdAt: payslip);
+    final ledger = resolveLedger(
+      transactions: [_tx(1, -2626.73, drawn), _tx(2, 1313.37, paidBack), _tx(3, -50, drawn), _tx(4, 50, paidBack), _tx(5, -400, drawn)],
+      adjustments: creditLine,
+      offsets: OffsetInputs(
+        links: [_link(10, 1, 1313.37, refund: 2), _link(11, 3, 50, refund: 4), _link(12, 5, 100, refund: 4), _link(13, 5, 300, income: 7)],
+        incomes: {7: record},
+      ),
+    );
+    expect(ledger.owedRefunds, [
+      (day: paidBack, expenseDay: drawn, amount: 50.0, currency: 'EUR'),
+      (day: payslip, expenseDay: drawn, amount: 300.0, currency: 'EUR'),
+    ], reason: "the drawdown's refund is the credit line's; the 100 of the 50 inflow does not fit, it applies to none");
+    expect(ledger.eventRefunds.single.amount, 1313.37);
   });
 }

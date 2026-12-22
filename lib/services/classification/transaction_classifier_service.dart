@@ -179,6 +179,10 @@ class LedgerSnapshot {
   /// [LedgerResolution.eventRefunds]).
   final List<EventRefund> eventRefunds;
 
+  /// The refunds linked to expenses no event accounts for (see
+  /// [LedgerResolution.owedRefunds]).
+  final List<OwedRefund> owedRefunds;
+
   /// The rows of a transfer or no-op pair: both legs are in the ledger.
   final Set<int> pairedIds;
   const LedgerSnapshot(
@@ -186,6 +190,7 @@ class LedgerSnapshot {
     this.roles, {
     this.offsets = OffsetResolution.empty,
     this.eventRefunds = const [],
+    this.owedRefunds = const [],
     this.pairedIds = const {},
   });
 
@@ -217,6 +222,7 @@ class TransactionClassifierService {
       resolution.roles,
       offsets: resolution.offsets,
       eventRefunds: resolution.eventRefunds,
+      owedRefunds: resolution.owedRefunds,
       pairedIds: {
         for (final p in [...resolution.pairing.transfers, ...resolution.pairing.noOps]) ...[p.inflowId, p.outflowId],
       },

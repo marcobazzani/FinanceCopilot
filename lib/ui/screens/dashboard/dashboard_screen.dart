@@ -31,7 +31,7 @@ import 'package:finance_copilot/services/charts/default_charts_exporter.dart';
 import 'package:finance_copilot/services/charts/default_charts_loader.dart';
 import 'package:finance_copilot/services/classification/cash_flow_explanation.dart';
 import 'package:finance_copilot/services/classification/cash_flow_sankey.dart';
-import 'package:finance_copilot/services/classification/ledger_roles.dart' show EventRefund, LedgerRole, resolveSavingItems;
+import 'package:finance_copilot/services/classification/ledger_roles.dart' show EventRefund, resolveSavingItems;
 import 'package:finance_copilot/ui/screens/events/transaction_edit_screen.dart' show openTransactionEditor;
 import 'package:finance_copilot/ui/screens/classification/categories_rules_screen.dart';
 import 'package:finance_copilot/services/classification/spending_by_category.dart';
@@ -941,6 +941,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
         ..._savingsAssetInvested(allData, activeAssets),
         ...allData.adjustments,
         ...allData.incomeAdjustments,
+        ...allData.refundsOwed,
       ],
       'portfolio' => allData.assetMarket,
       'liquid_investments' => _liquidAssetMarket(allData, activeAssets),
