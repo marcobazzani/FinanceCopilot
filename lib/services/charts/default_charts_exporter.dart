@@ -19,7 +19,7 @@ class PartialCategoryExportException implements Exception {
 /// Serialise the live DB chart layout back into the category-based JSON
 /// schema consumed by `assets/default_charts.json`. Each chart's series
 /// list must equal the union of zero or more *full* categories; partial
-/// selections are rejected.
+/// selections are rejected, unless [export] is asked for a saved configuration.
 class DefaultChartsExporter {
   static const _illiquidTypes = {
     InstrumentType.pension,
@@ -28,11 +28,19 @@ class DefaultChartsExporter {
     InstrumentType.liability,
   };
 
+  /// [forSavedConfig]: the charts are the configuration of one database (what
+  /// the chart editor saves), not the default charts every user gets:
+  ///  * a selection no category covers is written as explicit `series`, naming
+  ///    its accounts (the default charts refuse it);
+  ///  * a combined chart keeps the sources that were picked, even when they
+  ///    are every chart (the default charts collapse that to `"*"`, which also
+  ///    takes in the charts added later).
   String export({
     required List<DashboardChart> charts,
     required List<Account> activeAccounts,
     required List<Asset> activeAssets,
     required List<ExtraordinaryEvent> activeEvents,
+    bool forSavedConfig = false,
   }) {
     final outflows = activeEvents.where((e) => e.direction == EventDirection.outflow).toList();
     final inflows = activeEvents.where((e) => e.direction == EventDirection.inflow).toList();
@@ -110,7 +118,7 @@ class DefaultChartsExporter {
         // covers every non-combined non-widget chart in the export) or a
         // JSON-encoded list of source-chart **titles**. Never int ids —
         // ids are in-memory only and would be meaningless after a rebuild.
-        entry['sourceChartIds'] = _normalizeSourceChartIds(chart.sourceChartIds!, charts);
+        entry['sourceChartIds'] = _normalizeSourceChartIds(chart.sourceChartIds!, charts, collapseToAll: !forSavedConfig);
       }
       // Price Changes and combined-overlay charts have no series — skip
       // category resolution entirely.
@@ -118,7 +126,9 @@ class DefaultChartsExporter {
         exported.add(entry);
         continue;
       }
-      entry['categories'] = _resolveCategories(chart, categoryFullSets);
+      final resolved = _resolveCategories(chart, categoryFullSets, allowExplicitSeries: forSavedConfig);
+      entry['categories'] = resolved.categories;
+      if (resolved.series.isNotEmpty) entry['series'] = resolved.series;
       exported.add(entry);
     }
 
@@ -140,8 +150,9 @@ class DefaultChartsExporter {
   ///     same `"*"` collapse when covering every chart).
   String _normalizeSourceChartIds(
     String src,
-    List<DashboardChart> allCharts,
-  ) {
+    List<DashboardChart> allCharts, {
+    required bool collapseToAll,
+  }) {
     if (src == '*') return '*';
     final pool = allCharts.where((c) => c.widgetType != 'price_changes' && c.sourceChartIds == null).toList();
     final titlesById = {for (final c in pool) c.id: c.title};
@@ -169,14 +180,15 @@ class DefaultChartsExporter {
     }
 
     // Collapse to "*" when the title set equals every available chart.
-    final coverAll = pool.every((c) => titles.contains(c.title)) && titles.length == pool.length;
+    final coverAll = collapseToAll && pool.every((c) => titles.contains(c.title)) && titles.length == pool.length;
     return coverAll ? '*' : jsonEncode(titles);
   }
 
-  List<dynamic> _resolveCategories(
+  ({List<dynamic> categories, List<Map<String, dynamic>> series}) _resolveCategories(
     DashboardChart chart,
-    Map<String, Set<String>> categoryFullSets,
-  ) {
+    Map<String, Set<String>> categoryFullSets, {
+    required bool allowExplicitSeries,
+  }) {
     // Decode {type, id, sign?} entries and group by sign so signs flow
     // through to the output unchanged.
     final List<dynamic> raw;
@@ -221,7 +233,8 @@ class DefaultChartsExporter {
       }
     }
 
-    if (remaining.isNotEmpty || remainingNeg.isNotEmpty) {
+    if (remaining.isEmpty && remainingNeg.isEmpty) return (categories: result, series: const []);
+    if (!allowExplicitSeries) {
       final leftover = [
         ...remaining.map((k) => '+$k'),
         ...remainingNeg.map((k) => '-$k'),
@@ -231,6 +244,18 @@ class DefaultChartsExporter {
         'series does not match any clean category union — leftover: $leftover',
       );
     }
-    return result;
+    return (
+      categories: result,
+      series: [
+        for (final key in remaining) _explicitSeries(key, sign: 1),
+        for (final key in remainingNeg) _explicitSeries(key, sign: -1),
+      ],
+    );
+  }
+
+  /// `"account:5"` as the `{type, id[, sign]}` entry the loader reads back.
+  static Map<String, dynamic> _explicitSeries(String key, {required int sign}) {
+    final colon = key.lastIndexOf(':');
+    return {'type': key.substring(0, colon), 'id': int.parse(key.substring(colon + 1)), if (sign != 1) 'sign': sign};
   }
 }

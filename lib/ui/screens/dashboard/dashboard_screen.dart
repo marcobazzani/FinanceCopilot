@@ -3,8 +3,6 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 
-import '../../../build_flags.dart';
-
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, ValueListenable;
 import 'package:flutter/gestures.dart';
@@ -82,6 +80,8 @@ part 'totals_table.dart';
 part 'health_tab.dart';
 part 'chart_editor_dialog.dart';
 
+final _chartsLog = getLogger('DashboardCharts');
+
 // ════════════════════════════════════════════════════
 // Dashboard screen with dynamic custom charts
 // ════════════════════════════════════════════════════
@@ -143,6 +143,22 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
 class _ChartZoom {
   double? minX, maxX, minY, maxY;
+}
+
+/// The red dot on a chart-editor button that has something to do.
+class _DirtyDot extends StatelessWidget {
+  const _DirtyDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 12,
+    height: 12,
+    decoration: BoxDecoration(
+      color: Colors.red.shade400,
+      shape: BoxShape.circle,
+      border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
+    ),
+  );
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTickerProviderStateMixin {
@@ -251,9 +267,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
       data: (allData) {
         if (allData == null) return scrollableEmptyState(Icons.show_chart, s.dashNoData);
 
+        final debugCharts = ref.watch(debugChartsProvider);
         final rawCharts = ref.watch(dashboardChartsProvider);
-        // dashboardChartsProvider returns DB rows in debug mode and the
-        // JSON-derived list in release mode — single source of truth.
+        // dashboardChartsProvider returns the editor's working copy while the
+        // chart editor is on and the saved charts (else the defaults)
+        // otherwise — single source of truth.
         // Render order: Price Changes widget first, then combined-overlay
         // charts (Totals), then everything else (regular + role-tagged).
         // Within each bucket, preserve the user's sort_order.
@@ -330,13 +348,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
                   final hidden = _hiddenFor(chart.id);
                   final zoom = _zoomFor(chart.id);
                   final hideComp = isCombined ? false : _hideComponentsFor(chart.id);
-                  // In release mode every chart is read-only; in debug mode user
-                  // charts (positive DB ids) get full editor affordances. Static
-                  // / JSON-loaded charts (negative ids) are never editable.
-                  // In-memory charts have negative ids; the previous DB-positive
-                  // gate is now obsolete. The editor is shown for every chart in
-                  // debug mode (and never in release mode).
-                  final isUserChart = debugChartsEnabled;
+                  // Charts are in-memory (negative ids), never DB rows. While the
+                  // chart editor is on every chart gets the editor affordances;
+                  // otherwise every chart is read-only.
+                  final isUserChart = debugCharts;
                   // Only bucket-2 charts (regular + role-tagged) are reorderable.
                   // Price Changes and the combined Totals overlay stay fixed.
                   final isReorderable = isUserChart && _bucket(chart) == 2;
@@ -443,7 +458,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
                 },
               ),
             ),
-            if (debugChartsEnabled)
+            if (debugCharts)
               Positioned(
                 right: 16,
                 bottom: 16,
@@ -451,6 +466,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
                   crossAxisAlignment: CrossAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // Save keeps the charts as they are in the app config, over
+                    // the default charts, with a dirty dot while there are edits
+                    // a restart would lose.
+                    Stack(
+                      alignment: Alignment.topRight,
+                      clipBehavior: Clip.none,
+                      children: [
+                        FloatingActionButton.small(
+                          heroTag: 'dash_save',
+                          tooltip: s.chartSaveTitle,
+                          onPressed: () => _saveCharts(context, charts),
+                          child: const Icon(Icons.save_outlined),
+                        ),
+                        if (ref.watch(unsavedChartsProvider))
+                          const Positioned(right: -2, top: -2, child: _DirtyDot(key: Key('chartsUnsavedDot'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     // Dedicated Export FAB with a dirty dot when the in-memory
                     // editor state differs from the loaded JSON. Click to dump
                     // the current config; paste-and-rebuild instructions in
@@ -465,23 +498,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
                           onPressed: () => _exportConfig(context, charts),
                           child: const Icon(Icons.ios_share),
                         ),
-                        if (ref.watch(chartsDirtyProvider))
-                          Positioned(
-                            right: -2,
-                            top: -2,
-                            child: Container(
-                              width: 12,
-                              height: 12,
-                              decoration: BoxDecoration(
-                                color: Colors.red.shade400,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Theme.of(context).scaffoldBackgroundColor,
-                                  width: 2,
-                                ),
-                              ),
-                            ),
-                          ),
+                        if (ref.watch(chartsDirtyProvider)) const Positioned(right: -2, top: -2, child: _DirtyDot(key: Key('chartsDirtyDot'))),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -618,6 +635,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
 
   Future<void> _resetToDefaults(BuildContext context) async {
     final s = ref.read(appStringsProvider);
+    final db = ref.read(databaseProvider);
+    final notifier = ref.read(editableChartsProvider.notifier);
     final confirmed = await showConfirmDialog(
       context,
       title: s.chartResetConfirmTitle,
@@ -625,10 +644,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
       confirmLabel: s.chartResetDefaults,
       cancelLabel: s.cancel,
     );
-    if (!confirmed) return;
-    // Reset is a one-liner against the in-memory notifier — no DB
-    // round-trip. The pristine list is the most-recently loaded JSON.
-    ref.read(editableChartsProvider.notifier).reset();
+    if (!confirmed || !context.mounted) return;
+    // Back to the default charts: the edits and the saved configuration go.
+    // The pristine list is the most-recently loaded JSON.
+    if (await _persistCharts(context, () => resetSavedCharts(db))) notifier.reset();
   }
 
   /// Move a chart up (-1) or down (+1) within the reorderable bucket.
@@ -648,27 +667,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
     ref.read(editableChartsProvider.notifier).move(chart.id, direction);
   }
 
-  /// Debug-only: serialize the current dashboard_charts table back into the
-  /// category-based JSON schema and copy to clipboard. Shows a modal with
-  /// the JSON preview and instructions to commit the file.
-  Future<void> _exportConfig(
+  /// The charts as the exporter writes them, or null, after telling why, when
+  /// they cannot be written. [forSavedConfig]: see [DefaultChartsExporter.export].
+  Future<String?> _chartsJson(
     BuildContext context,
-    List<DashboardChart> charts,
-  ) async {
+    List<DashboardChart> charts, {
+    required bool forSavedConfig,
+  }) async {
     final s = ref.read(appStringsProvider);
     final accounts = ref.read(accountsProvider).value ?? const <Account>[];
     final assets = ref.read(activeAssetsProvider).value ?? const <Asset>[];
     final events = ref.read(extraordinaryEventsProvider).value ?? const <ExtraordinaryEvent>[];
-    String json;
     try {
-      json = DefaultChartsExporter().export(
+      return DefaultChartsExporter().export(
         charts: charts,
         activeAccounts: accounts,
         activeAssets: assets,
         activeEvents: events,
+        forSavedConfig: forSavedConfig,
       );
     } on PartialCategoryExportException catch (e) {
-      if (!context.mounted) return;
+      if (!context.mounted) return null;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -682,8 +701,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
           ],
         ),
       );
-      return;
+      return null;
     }
+  }
+
+  /// Runs [write], the database side of saving or resetting the charts, and
+  /// says so when it fails; whether it went through.
+  Future<bool> _persistCharts(BuildContext context, Future<void> Function() write) async {
+    final s = ref.read(appStringsProvider);
+    try {
+      await write();
+      return true;
+    } catch (e, st) {
+      _chartsLog.warning('Storing the charts failed', e, st);
+      if (context.mounted) showInfoSnack(context, s.chartsSaveFailed);
+      return false;
+    }
+  }
+
+  /// Saves the charts as they are on screen in the app config: from now on
+  /// they are the charts, over the default charts, until they are reset.
+  Future<void> _saveCharts(BuildContext context, List<DashboardChart> charts) async {
+    final s = ref.read(appStringsProvider);
+    final db = ref.read(databaseProvider);
+    final notifier = ref.read(editableChartsProvider.notifier);
+    // Nothing to save before the charts have loaded: it would save none.
+    if (ref.read(editableChartsProvider).pristine.isEmpty) return;
+    final json = await _chartsJson(context, charts, forSavedConfig: true);
+    if (json == null || !context.mounted) return;
+    if (!await _persistCharts(context, () => saveCharts(db, json))) return;
+    notifier.markSaved();
+    if (context.mounted) showInfoSnack(context, s.chartsSaved);
+  }
+
+  /// Copies the charts on screen as the JSON of `assets/default_charts.json`
+  /// and shows it, with the instructions to make it the new default charts.
+  Future<void> _exportConfig(
+    BuildContext context,
+    List<DashboardChart> charts,
+  ) async {
+    final s = ref.read(appStringsProvider);
+    final json = await _chartsJson(context, charts, forSavedConfig: false);
+    if (json == null) return;
     await Clipboard.setData(ClipboardData(text: json));
     if (!context.mounted) return;
     await showDialog<void>(
@@ -777,7 +836,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with SingleTi
   /// this is how the seeded Totals chart stays in sync as the user adds
   /// or removes charts. Role-tagged charts (cash / saving / portfolio /
   /// liquid_investments) are included alongside user-created ones.
-  List<int> _resolveSourceIds(DashboardChart combined, List<DashboardChart> allCharts) {
+  /// The one reading of `sourceChartIds`: the overlay and the Edit Combined
+  /// Chart dialog both go through it.
+  static List<int> _resolveSourceIds(DashboardChart combined, List<DashboardChart> allCharts) {
     final src = combined.sourceChartIds;
     if (src == null) return const [];
     if (src == '*') {

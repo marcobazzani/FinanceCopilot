@@ -255,6 +255,8 @@ The app runs sandboxed on macOS. All internal data lives inside the container.
 # Key Project Files
 
 - `lib/main.dart` — App shell, navigation, settings dialog
+- `lib/build_flags.dart` — Chart-editor flag. `debugChartsEnabled` is only the launch default (the `DEBUG_CHARTS` env var); a choice stored in AppConfigs under `DEBUG_CHARTS` (Settings → Chart editor; "Reset to default" deletes the row) overrides it. Read the flag through `debugChartsProvider` (stored choice, else the default), never the env getter; `debugChartsDefaultProvider` is the seam a test overrides
+- `lib/services/charts/` — Dashboard charts. `assets/default_charts.json` are the defaults (`DefaultChartsLoader`); the chart editor edits an in-memory copy (`EditableChartsNotifier`). **Save** stores that copy in AppConfigs under `DASHBOARD_CHARTS` (JSON of the same schema, from `DefaultChartsExporter.export(forSavedConfig: true)`: explicit `series` for a selection no category covers, a combined chart's sources as picked); it overrides the defaults until **Reset to Defaults** deletes the row. `configuredChartsProvider` = the saved row, else the defaults; `dashboardChartsProvider` = the working copy while the editor is on, else the saved charts (the Health and Cash Flow tabs read their role charts from it). **Export** still writes default-charts JSON (it refuses a selection no category covers)
 - `lib/database/database.dart` — Drift DB definition, migrations
 - `lib/database/tables.dart` — All table definitions
 - `lib/database/providers.dart` — Database provider

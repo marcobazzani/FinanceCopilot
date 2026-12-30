@@ -189,6 +189,11 @@ class AppStrings {
       ? 'Usata per le plusvalenze quando l\'asset non ha un\'aliquota propria.'
       : 'Used for capital gains when the asset has no per-asset rate.';
   String get settingsTaxRateInvalid => _it ? 'Inserisci un numero tra 0 e 100' : 'Enter a value between 0 and 100';
+  String get settingsChartEditor => _it ? 'Editor dei grafici (debug)' : 'Chart editor (debug)';
+  String settingsChartEditorHelp(bool defaultOn) => _it
+      ? 'Modifica, riordina ed esporta i grafici dello Storico. Predefinito: ${defaultOn ? 'attivo' : 'disattivo'}.'
+      : 'Edit, reorder and export the History charts. Default: ${defaultOn ? 'on' : 'off'}.';
+  String get settingsResetToDefault => _it ? 'Ripristina predefinito' : 'Reset to default';
   String get settingsNumberFormat => _it ? 'Formato numeri/date' : 'Number/Date Format';
   String get settingsLanguage => _it ? 'Lingua interfaccia' : 'Interface Language';
   String get settingsClearCache => _it ? 'Cancella dati in cache' : 'Clear cached data';
@@ -452,8 +457,11 @@ class AppStrings {
   String get chartResetDefaults => _it ? 'Ripristina predefiniti' : 'Reset to Defaults';
   String get chartResetConfirmTitle => _it ? 'Ripristinare i grafici predefiniti?' : 'Reset charts to defaults?';
   String get chartResetConfirmBody => _it
-      ? 'Tutti i grafici attuali saranno cancellati e sostituiti dai predefiniti.'
-      : 'All current charts will be deleted and replaced with the defaults.';
+      ? 'Tutti i grafici attuali saranno cancellati e sostituiti dai predefiniti. La configurazione salvata, se c\'è, viene dimenticata.'
+      : 'All current charts will be deleted and replaced with the defaults. The saved configuration, if any, is forgotten.';
+  String get chartSaveTitle => _it ? 'Salva grafici' : 'Save charts';
+  String get chartsSaved => _it ? 'Grafici salvati' : 'Charts saved';
+  String get chartsSaveFailed => _it ? 'Impossibile salvare i grafici' : 'The charts could not be saved';
   String get chartExportTitle => _it ? 'Esporta configurazione' : 'Export config';
   String get chartExportInstructions => _it
       ? 'Copiato negli appunti. Per renderlo il nuovo predefinito per tutti gli utenti:\n1. Apri assets/default_charts.json nell\'editor.\n2. Sostituisci il contenuto con quello degli appunti.\n3. flutter pub get && flutter build …\n4. Esegui il commit della modifica.'

@@ -136,3 +136,61 @@ Future<void> savePriceChangePeriodDefault(AppDatabase db, {required String unit,
   await db.into(db.appConfigs).insertOnConflictUpdate(AppConfigsCompanion.insert(key: kDefaultPriceChangeUnitKey, value: unit));
   await db.into(db.appConfigs).insertOnConflictUpdate(AppConfigsCompanion.insert(key: kDefaultPriceChangeNumberKey, value: number.toString()));
 }
+
+// ── Chart editor (debug) ──
+
+/// What the launch environment says about the chart editor
+/// ([debugChartsEnabled]): the value in force until the user stores a choice.
+/// A provider so a test can pin it whatever environment it runs in.
+final debugChartsDefaultProvider = Provider<bool>((ref) => debugChartsEnabled);
+
+/// The chart-editor choice stored in AppConfigs, reactive; null when none is
+/// stored (see [parseStoredDebugCharts]), which leaves the default in force.
+final debugChartsStoredProvider = StreamProvider<bool?>((ref) {
+  final db = ref.watch(databaseProvider);
+  return (db.select(
+    db.appConfigs,
+  )..where((c) => c.key.equals(kDebugChartsKey))).watchSingleOrNull().map((row) => parseStoredDebugCharts(row?.value));
+});
+
+/// Whether the chart editor is on: the stored choice when there is one, the
+/// launch default otherwise. The one reading of the flag; the editor's
+/// providers and the dashboard watch it, never the environment.
+final debugChartsProvider = Provider<bool>((ref) => ref.watch(debugChartsStoredProvider).value ?? ref.watch(debugChartsDefaultProvider));
+
+/// Stores the user's chart-editor choice: it overrides the launch default
+/// until [resetDebugCharts]. The key is the primary key, so no duplicates.
+Future<void> storeDebugCharts(AppDatabase db, bool enabled) => db
+    .into(db.appConfigs)
+    .insertOnConflictUpdate(
+      AppConfigsCompanion.insert(
+        key: kDebugChartsKey,
+        value: enabled.toString(),
+        description: const Value('Chart editor on or off; overrides the launch default'),
+      ),
+    );
+
+/// Forgets the stored chart-editor choice: the launch default applies again.
+Future<void> resetDebugCharts(AppDatabase db) => (db.delete(db.appConfigs)..where((c) => c.key.equals(kDebugChartsKey))).go();
+
+// ── Saved charts (the editor's configuration, overriding the default charts) ──
+
+/// AppConfigs key of the chart configuration saved from the chart editor: JSON
+/// in the schema of `assets/default_charts.json` (what the exporter writes).
+/// Absent means none saved: the default charts apply.
+const kSavedChartsKey = 'DASHBOARD_CHARTS';
+
+/// Saves [json], a configuration the exporter wrote, as the charts the app
+/// shows: it overrides the default charts until [resetSavedCharts].
+Future<void> saveCharts(AppDatabase db, String json) => db
+    .into(db.appConfigs)
+    .insertOnConflictUpdate(
+      AppConfigsCompanion.insert(
+        key: kSavedChartsKey,
+        value: json,
+        description: const Value('Dashboard charts saved from the chart editor; they override the default charts'),
+      ),
+    );
+
+/// Forgets the saved chart configuration: the default charts apply again.
+Future<void> resetSavedCharts(AppDatabase db) => (db.delete(db.appConfigs)..where((c) => c.key.equals(kSavedChartsKey))).go();

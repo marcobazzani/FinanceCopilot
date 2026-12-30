@@ -66,6 +66,12 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
   late final String _taxLocale;
   final _taxRateCtrl = TextEditingController();
   final _taxFormKey = GlobalKey<FormState>();
+
+  /// The chart-editor choice stored when the dialog opened, and the one the
+  /// form holds now. Null is no choice: the launch default applies, and Save
+  /// forgets a stored one.
+  late final bool? _openedChartEditor;
+  bool? _chartEditor;
   bool _cacheCleared = false;
   bool _saving = false;
   bool _saveFailed = false;
@@ -81,12 +87,14 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
   }
 
   /// Fills the form, once, from the stored settings.
-  void _load({required String baseCurrency, required String locale, required double taxRate}) {
+  void _load({required String baseCurrency, required String locale, required double taxRate, required bool? chartEditor}) {
     _baseCurrency = baseCurrency;
     _selectedCurrency = baseCurrency;
     _openedLocale = ref.read(appStringsProvider).numberLocaleOptions.any((o) => o.$1 == locale) ? locale : '';
     _selectedLocale = _openedLocale;
     _openedTaxRate = taxRate;
+    _openedChartEditor = chartEditor;
+    _chartEditor = chartEditor;
     // The percentage without the product's float noise (0.29 × 100 is
     // 28.999999999999996), pre-filled with every digit it has
     // (fmt.editableFigure): a stored 0.123456 shows, and saves, as 12.3456,
@@ -134,6 +142,7 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
     // percentage.
     final taxFraction = taxPct == _openedTaxPct ? _openedTaxRate : (taxPct / 100).clamp(0.0, 1.0);
     final currencyChanged = _selectedCurrency != _baseCurrency;
+    final chartEditor = _chartEditor;
     try {
       // One transaction: the rate re-stamping below is only right together
       // with the new base currency, so neither may be stored without the other.
@@ -156,10 +165,16 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
           await db.into(db.appConfigs).insertOnConflictUpdate(AppConfigsCompanion.insert(key: 'LOCALE', value: _selectedLocale));
         }
         await db.into(db.appConfigs).insertOnConflictUpdate(AppConfigsCompanion.insert(key: 'TAX_RATE', value: taxFraction.toString()));
+        if (chartEditor != _openedChartEditor) {
+          await (chartEditor == null ? resetDebugCharts(db) : storeDebugCharts(db, chartEditor));
+        }
       });
       await AppSettings.setLanguage(_selectedLanguage);
       language.state = _selectedLanguage;
-      _log.info('Settings saved: currency=$_selectedCurrency, locale=$_selectedLocale, lang=$_selectedLanguage, tax=$taxFraction');
+      _log.info(
+        'Settings saved: currency=$_selectedCurrency, locale=$_selectedLocale, lang=$_selectedLanguage, tax=$taxFraction, '
+        'chartEditor=${chartEditor ?? 'default'}',
+      );
       if (mounted) Navigator.pop(context);
     } catch (e, st) {
       _log.warning('Saving settings failed', e, st);
@@ -177,7 +192,11 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
       final baseCurrency = ref.watch(baseCurrencyProvider).value;
       final locale = ref.watch(appLocaleProvider).value;
       final taxRate = ref.watch(defaultTaxRateProvider).value;
-      if (baseCurrency != null && locale != null && taxRate != null) _load(baseCurrency: baseCurrency, locale: locale, taxRate: taxRate);
+      // "None stored" is a null value: the form waits for the load, not for a value.
+      final chartEditor = ref.watch(debugChartsStoredProvider);
+      if (baseCurrency != null && locale != null && taxRate != null && chartEditor.hasValue) {
+        _load(baseCurrency: baseCurrency, locale: locale, taxRate: taxRate, chartEditor: chartEditor.value);
+      }
     }
     final actions = [
       TextButton(onPressed: () => Navigator.pop(context), child: Text(s.cancel)),
@@ -196,6 +215,7 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
         actions: actions,
       );
     }
+    final chartEditorDefault = ref.watch(debugChartsDefaultProvider);
     return AlertDialog(
       title: Text(s.settingsTitle),
       content: ConstrainedBox(
@@ -256,6 +276,23 @@ class _SettingsDialogState extends ConsumerState<_SettingsDialog> {
                   },
                 ),
               ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(s.settingsChartEditor),
+                subtitle: Text(s.settingsChartEditorHelp(chartEditorDefault)),
+                value: _chartEditor ?? chartEditorDefault,
+                onChanged: (v) => setState(() => _chartEditor = v),
+              ),
+              if (_chartEditor != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => setState(() => _chartEditor = null),
+                    child: Text(s.settingsResetToDefault),
+                  ),
+                ),
               const SizedBox(height: 20),
               const Divider(),
               const Divider(),

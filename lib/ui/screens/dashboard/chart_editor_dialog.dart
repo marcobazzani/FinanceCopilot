@@ -675,14 +675,15 @@ class _CombineChartsDialogState extends ConsumerState<_CombineChartsDialog> {
   void initState() {
     super.initState();
     _titleCtrl = TextEditingController(text: widget.existing?.title ?? '');
-    final src = widget.existing?.sourceChartIds;
-    if (src == '*') {
+    final existing = widget.existing;
+    if (existing?.sourceChartIds == '*') {
       _autoAll = true;
-    } else if (src != null) {
-      try {
-        final ids = (jsonDecode(src) as List).cast<int>();
-        _selectedIds.addAll(ids);
-      } catch (_) {}
+    } else if (existing != null) {
+      // Read as the overlay is drawn from it: by id, or by title (the default
+      // charts name their sources by title). Only a chart this dialog lists
+      // can be ticked, so only those count towards the two Save needs.
+      final listed = {for (final c in widget.charts) c.id};
+      _selectedIds.addAll(_DashboardScreenState._resolveSourceIds(existing, widget.charts).where(listed.contains));
     }
   }
 

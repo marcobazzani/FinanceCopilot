@@ -4,36 +4,50 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import 'package:finance_copilot/models/dashboard_chart.dart';
 
-/// In-memory state for the History-tab chart editor (debug mode only).
+/// In-memory state for the History-tab chart editor.
 ///
-/// Holds two lists:
+/// Holds three lists:
 ///   * `charts` — what's currently displayed and edited.
-///   * `pristine` — the baseline loaded from `assets/default_charts.json`,
-///     used both for `isDirty` detection and as the target of `reset()`.
+///   * `pristine` — the default charts, loaded from
+///     `assets/default_charts.json`: the target of `reset()` and the baseline
+///     of `isDirty` (what could be exported as the new defaults).
+///   * `saved` — the charts in force when no editor is on: the configuration
+///     saved from the editor, or the defaults when none is saved. The
+///     baseline of `hasUnsavedChanges` (what a restart would lose).
 ///
 /// Mutations replace state immutably so Riverpod sees the change.
 class EditableChartsState {
   final List<DashboardChart> charts;
   final List<DashboardChart> pristine;
+  final List<DashboardChart> saved;
 
-  const EditableChartsState({required this.charts, required this.pristine});
+  /// [saved] is the defaults ([pristine]) when left out: nothing saved.
+  const EditableChartsState({required this.charts, required this.pristine, List<DashboardChart>? saved}) : saved = saved ?? pristine;
 
   EditableChartsState copyWith({
     List<DashboardChart>? charts,
     List<DashboardChart>? pristine,
+    List<DashboardChart>? saved,
   }) => EditableChartsState(
     charts: charts ?? this.charts,
     pristine: pristine ?? this.pristine,
+    saved: saved ?? this.saved,
   );
 
   /// True when the user's working set differs from the loaded JSON.
   /// Used to surface a dirty indicator on the Export FAB.
-  bool get isDirty {
-    if (charts.length != pristine.length) return true;
-    for (var i = 0; i < charts.length; i++) {
-      if (charts[i] != pristine[i]) return true;
+  bool get isDirty => !_sameCharts(charts, pristine);
+
+  /// True when the working set differs from the [saved] charts: edits a
+  /// restart would lose. Used to surface a dirty indicator on the Save FAB.
+  bool get hasUnsavedChanges => !_sameCharts(charts, saved);
+
+  static bool _sameCharts(List<DashboardChart> a, List<DashboardChart> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
     }
-    return false;
+    return true;
   }
 }
 
@@ -98,11 +112,16 @@ class EditableChartsNotifier extends StateNotifier<EditableChartsState> {
     add(template.copyWith(id: 0)); // 0 → notifier picks a fresh id
   }
 
-  /// Replace the working state with a fresh copy of the pristine list.
-  /// Wipes any user edits in this session — same effect as quitting and
-  /// relaunching the app, just without the round-trip.
+  /// Back to the default charts: the working set and the saved baseline both
+  /// become a fresh copy of the pristine list. The caller forgets the saved
+  /// configuration with it. Wipes any user edits in this session.
   void reset() {
-    state = state.copyWith(charts: List.of(state.pristine));
+    state = state.copyWith(charts: List.of(state.pristine), saved: List.of(state.pristine));
+  }
+
+  /// The working set is now the saved configuration: no unsaved changes.
+  void markSaved() {
+    state = state.copyWith(saved: List.of(state.charts));
   }
 
   /// Replace the entire list — used by the Combine flow when the user

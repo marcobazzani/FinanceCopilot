@@ -251,9 +251,10 @@ final assetEventsProvider = StreamProvider.autoDispose.family<List<AssetEvent>, 
 });
 
 /// Loads `assets/default_charts.json` and expands the categories against
-/// the live accounts / assets / events. Always available — both the
-/// editor (debug mode) and the read-only renderer (release mode) use it
-/// as their starting point.
+/// the live accounts / assets / events. The charts every user starts from:
+/// what Reset to Defaults brings back and what a role chart is restored from.
+/// What the dashboard shows is [configuredChartsProvider]: these, unless a
+/// configuration was saved from the chart editor.
 final defaultChartsLoadedProvider = FutureProvider<List<DashboardChart>>((ref) async {
   // All three watched up front, so they load side by side rather than each
   // waiting for the one before (a failed load still fails the charts).
@@ -267,34 +268,79 @@ final defaultChartsLoadedProvider = FutureProvider<List<DashboardChart>>((ref) a
   );
 });
 
-/// In-memory editor state — only meaningful when `debugChartsEnabled` is
-/// true. Listens to `defaultChartsLoadedProvider`; when the JSON load
-/// emits, the notifier resets to a fresh state with that list as both
-/// `charts` and `pristine`. User edits go on top until the next reload.
+/// The charts the dashboard starts from: the configuration saved from the
+/// chart editor ([kSavedChartsKey]) when there is one, expanded against the
+/// live accounts / assets / events like the defaults, else the default charts.
+/// A saved configuration that cannot be read is logged and the defaults apply.
+///
+/// The saved row is read when this loads, not watched: saving updates what the
+/// editor holds itself, and rebuilding the editor under the person editing
+/// would renumber its charts.
+final configuredChartsProvider = FutureProvider<List<DashboardChart>>((ref) async {
+  final db = ref.watch(databaseProvider);
+  final defaults = ref.watch(defaultChartsLoadedProvider.future);
+  final accounts = ref.watch(accountsProvider.future);
+  final assets = ref.watch(activeAssetsProvider.future);
+  final events = ref.watch(extraordinaryEventsProvider.future);
+  final saved = await (db.select(db.appConfigs)..where((c) => c.key.equals(kSavedChartsKey))).getSingleOrNull();
+  // Awaited either way: a configuration is only ready once the defaults the
+  // editor resets to are.
+  final fallback = await defaults;
+  if (saved == null) return fallback;
+  try {
+    return const DefaultChartsLoader().parse(
+      saved.value,
+      activeAccounts: (await accounts).where((a) => a.isActive).toList(),
+      activeAssets: await assets,
+      activeEvents: await events,
+    );
+  } catch (e, st) {
+    _log.warning('The saved charts cannot be read: the default charts apply', e, st);
+    return fallback;
+  }
+});
+
+/// The charts on screen and under edit: the saved configuration (or the
+/// defaults) with the edits made since it loaded. Rebuilt from it when the
+/// accounts, assets or events it is expanded against change, and by a restore
+/// from backup. `pristine` is the default charts, the target of Reset to
+/// Defaults; `saved` is the configuration in force, which the screen updates
+/// when it saves (Save) or forgets it (a reset).
 final editableChartsProvider = StateNotifierProvider<EditableChartsNotifier, EditableChartsState>((ref) {
-  final loaded = ref.watch(defaultChartsLoadedProvider).value ?? const <DashboardChart>[];
+  final configured = ref.watch(configuredChartsProvider).value;
+  final defaults = ref.watch(defaultChartsLoadedProvider).value;
+  final ready = configured != null && defaults != null;
   return EditableChartsNotifier(
     EditableChartsState(
-      charts: List.of(loaded),
-      pristine: List.of(loaded),
+      charts: ready ? List.of(configured) : const [],
+      pristine: ready ? List.of(defaults) : const [],
+      saved: ready ? List.of(configured) : const [],
     ),
   );
 });
 
-/// Dashboard charts source — debug mode reads the editor notifier, release
-/// reads the JSON-loaded list directly. No DB persistence either way.
+/// Dashboard charts source: the editor's working copy while the editor is
+/// on; otherwise the charts in force — the saved configuration, or the
+/// defaults. Edits not saved show only in the editor. The Health and Cash
+/// Flow tabs read their role charts from it too.
 final dashboardChartsProvider = Provider<List<DashboardChart>>((ref) {
-  if (debugChartsEnabled) {
-    return ref.watch(editableChartsProvider).charts;
-  }
-  return ref.watch(defaultChartsLoadedProvider).value ?? const <DashboardChart>[];
+  final editor = ref.watch(editableChartsProvider);
+  return ref.watch(debugChartsProvider) ? editor.charts : editor.saved;
 });
 
-/// True when the editor's working set differs from the pristine JSON
-/// baseline. Drives the dirty dot on the Export FAB.
+/// True when the editor is on and its working set differs from the default
+/// charts: there is a configuration to export as the new defaults. Drives the
+/// dirty dot on the Export FAB.
 final chartsDirtyProvider = Provider<bool>((ref) {
-  if (!debugChartsEnabled) return false;
+  if (!ref.watch(debugChartsProvider)) return false;
   return ref.watch(editableChartsProvider).isDirty;
+});
+
+/// True when the editor is on and holds edits that are not saved: what a
+/// restart would lose. Drives the dirty dot on the Save FAB.
+final unsavedChartsProvider = Provider<bool>((ref) {
+  if (!ref.watch(debugChartsProvider)) return false;
+  return ref.watch(editableChartsProvider).hasUnsavedChanges;
 });
 
 // ── Buffer transactions (reimbursements; shared across events) ──

@@ -34,6 +34,12 @@ export 'package:finance_copilot/models/dashboard_chart.dart';
 /// | ephemeral_inflow_value       | every ephemeral inflow's `ephemeral_inflow_value:<id>`   |
 /// | ephemeral_inflow_events      | every ephemeral inflow's `ephemeral_inflow_events:<id>`  |
 /// | refunds_owed                 | `refunds_owed:0`, the refunds owed back for expenses     |
+///
+/// A chart may also list explicit series next to its categories, for a
+/// selection no category covers (a custom chart with only some accounts
+/// ticked): `"series": [{"type": "account", "id": 5}, {"type": "adjustment_value", "id": 2, "sign": -1}]`.
+/// The default charts the app ships never do: they are the same for every
+/// user, so they name no account. A configuration saved from the editor may.
 class DefaultChartsLoader {
   static const _illiquidTypes = {
     InstrumentType.pension,
@@ -113,6 +119,9 @@ class DefaultChartsLoader {
           ),
         );
       }
+      for (final entry in (chart['series'] as List?) ?? const []) {
+        if (_explicitSeries(entry) case final config?) seriesConfigs.add(config);
+      }
       result.add(
         DashboardChart(
           id: nextId--,
@@ -139,6 +148,19 @@ class DefaultChartsLoader {
     return ('', 1);
   }
 
+  /// `{"type": "account", "id": 5, "sign": -1}` (sign optional) as a series
+  /// config; null for anything else.
+  Map<String, dynamic>? _explicitSeries(Object? entry) {
+    if (entry is! Map<String, dynamic>) return null;
+    final type = entry['type'];
+    final id = entry['id'];
+    if (type is! String || id is! int) return null;
+    return _seriesEntry(type, id, (entry['sign'] as num?)?.toInt() ?? 1);
+  }
+
+  static Map<String, dynamic> _seriesEntry(String type, int id, int sign) =>
+      sign == 1 ? {'type': type, 'id': id} : {'type': type, 'id': id, 'sign': sign};
+
   List<Map<String, dynamic>> _expand(
     String category, {
     required int sign,
@@ -146,7 +168,7 @@ class DefaultChartsLoader {
     required List<Asset> activeAssets,
     required List<ExtraordinaryEvent> activeEvents,
   }) {
-    Map<String, dynamic> conf(String type, int id) => sign == 1 ? {'type': type, 'id': id} : {'type': type, 'id': id, 'sign': sign};
+    Map<String, dynamic> conf(String type, int id) => _seriesEntry(type, id, sign);
 
     final outflows = activeEvents.where((e) => e.direction == EventDirection.outflow);
     final inflows = activeEvents.where((e) => e.direction == EventDirection.inflow);

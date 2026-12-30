@@ -16,7 +16,7 @@ flutter test integration_test/all_tests.dart -d macos
 | What | Why |
 |---|---|
 | `google_drive_sync_service.dart` | OAuth — out of scope this round |
-| `chart_editor_dialog.dart`, `editable_charts_notifier.dart`, `default_charts_exporter.dart` | Gated behind `DEBUG_CHARTS=true` env var; production-disabled |
+| `chart_editor_dialog.dart`, `editable_charts_notifier.dart`, `default_charts_exporter.dart` | Gated behind the chart-editor flag (`DEBUG_CHARTS=true` launch env var, or the Settings switch); off by default |
 | `bug_reporter.dart`, `db_transfer_service.dart` | OS file pickers can't be driven |
 | `tables.dart` | Drift schema declarations — no executable code |
 | Old migrations in `database.dart` | Covered by `legacy_migration_test.dart` |
