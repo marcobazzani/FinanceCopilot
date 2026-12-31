@@ -122,6 +122,15 @@ void main() {
   LineChart spentChart(WidgetTester tester) =>
       tester.widget<LineChart>(find.descendant(of: find.byKey(const Key('cfExpensesCard')), matching: find.byType(LineChart)));
 
+  // A day of a screen's line tapped, by its index from the period's first day.
+  Future<void> tapDay(WidgetTester tester, int i) async {
+    tester.widget<LineChart>(find.byType(LineChart)).data.lineTouchData.touchCallback!(
+      FlTapUpEvent(TapUpDetails(kind: PointerDeviceKind.touch)),
+      LineTouchResponse(touchLocation: Offset.zero, touchChartCoordinate: Offset(i + 1.0, 0)),
+    );
+    await h.settle(tester);
+  }
+
   group('the overview', () {
     testWidgets('it opens on this month, each figure against the same days of last month', (tester) async {
       await seed();
@@ -409,6 +418,43 @@ void main() {
         expect(screenTitle(tester), '${s.legendExpenses} · ${s.cfThisYear}');
         expect(inKey('cfStatTotal', money.format(520)), findsOneWidget);
         expect(find.byKey(Key('cfSpendingCategory:$fuel')), findsOneWidget);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('a day of the line tapped narrows the rows to it, the line staying the category; back drops the day, then the category', (
+      tester,
+    ) async {
+      await seed();
+      try {
+        await openExpenses(tester);
+        await tap(tester, find.byKey(Key('cfSpendingCategory:$groceries')), scroll: true);
+        // 15 February: fuel, no groceries.
+        await tapDay(tester, 45);
+        expect(inKey('cfStatTotal', money.format(0)), findsOneWidget);
+        expect(inKey('cfFilter', s.cfTransactions(0)), findsOneWidget);
+        // 10 February: 220 at Conad.
+        await tapDay(tester, 40);
+        expect(inKey('cfStatTotal', money.format(220)), findsOneWidget);
+        expect(inKey('cfFilter', s.cfTransactions(1)), findsOneWidget);
+        expect(inKey('cfFilterSteps', 'Groceries'), findsOneWidget);
+        expect(inKey('cfFilterDay', 'Feb 10, 2026'), findsOneWidget);
+        expect(find.text('CONAD 2026-02-10'), findsOneWidget);
+        expect(find.text('CONAD 2026-01-10'), findsNothing);
+        expect(
+          tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData.last.spots.last.y,
+          560,
+          reason: 'the line is the category, the day picked on it',
+        );
+
+        await tester.pageBack();
+        await h.settle(tester);
+        expect(find.byKey(const Key('cfFilterDay')), findsNothing);
+        expect(inKey('cfFilter', s.cfTransactions(3)), findsOneWidget, reason: 'the category, all of the year');
+        await tester.pageBack();
+        await h.settle(tester);
+        expect(screenTitle(tester), '${s.legendExpenses} · ${s.cfThisYear}');
       } finally {
         await h.unmount(tester);
       }
@@ -867,6 +913,115 @@ void main() {
         final rows = yearBox.first!.children!.map((c) => c.text).join();
         expect(rows, contains('Jan 10, 2026'));
         expect(rows, contains('Jan 10, 2025'));
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('a day of the line tapped shows that day: its figure, the rows that moved the line, and what else did; tapped again, the year', (
+      tester,
+    ) async {
+      await seed();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await span(tester, 'year');
+        await tap(tester, find.byKey(const Key('cfExpensesCard')));
+        // 10 January: 220 at Conad.
+        await tapDay(tester, 9);
+        expect(inKey('cfStatTotal', money.format(220)), findsOneWidget);
+        expect(inKey('cfFilterDay', 'Jan 10, 2026'), findsOneWidget);
+        expect(inKey('cfStatAverage', '· Jan 10 2026'), findsOneWidget);
+        expect(
+          find.descendant(of: find.byKey(const Key('cfStatAverage')), matching: find.byType(PrivacySentence)),
+          findsNothing,
+          reason: 'a day of a year of months: no average month to set it against',
+        );
+        expect(inKey('cfFilter', s.cfTransactions(1)), findsOneWidget);
+        expect(find.text('CONAD 2026-01-10'), findsOneWidget);
+        expect(find.text('CONAD 2026-02-10'), findsNothing, reason: 'only that day');
+        expect(inKey('cfSpendingCategory:$groceries', money.format(220)), findsOneWidget);
+        expect(inKey('cfExpensesTotalRow', money.format(220)), findsOneWidget, reason: 'the day adds up to its Expenses');
+        final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+        expect(data.extraLinesData.verticalLines.single.x, 10, reason: 'the day marked');
+        expect(data.lineBarsData.last.spots.last.y, 520, reason: 'the line is still the year');
+
+        // 20 January the line goes down: 40 back for a parcel, nothing spent.
+        await tapDay(tester, 19);
+        expect(inKey('cfStatTotal', money.format(-40)), findsOneWidget);
+        expect(inKey('cfFilter', s.cfTransactions(0)), findsOneWidget);
+        expect(inKey('cfExpensesRefunds', money.format(-40)), findsOneWidget);
+        expect(inKey('cfExpensesTotalRow', money.format(-40)), findsOneWidget);
+
+        // 5 January the line did not move: nothing to show.
+        await tapDay(tester, 4);
+        expect(inKey('cfStatTotal', money.format(0)), findsOneWidget);
+        expect(inKey('cfFilter', s.cfTransactions(0)), findsOneWidget);
+        expect(find.byKey(const Key('cfSpendingEmpty')), findsOneWidget);
+
+        await tapDay(tester, 4);
+        expect(find.byKey(const Key('cfFilterDay')), findsNothing);
+        expect(inKey('cfStatTotal', money.format(520)), findsOneWidget);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('a tap on the line picks the day under it; ✕ on its chip drops it', (tester) async {
+      await seed();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await tap(tester, find.byKey(const Key('cfExpensesCard')));
+        // March runs 1 to 31 across the chart: the 5th, 120 at Conad.
+        final chart = tester.getRect(find.byType(LineChart));
+        await tester.tapAt(Offset(chart.left + chart.width * 4 / 30, chart.center.dy));
+        await h.settle(tester);
+        expect(inKey('cfFilterDay', 'Mar 5, 2026'), findsOneWidget);
+        expect(find.text('CONAD 2026-03-05'), findsOneWidget);
+        // Days to come cannot be picked: none moved the line yet.
+        await tapDay(tester, 20);
+        expect(inKey('cfFilterDay', 'Mar 5, 2026'), findsOneWidget);
+        await tap(tester, find.descendant(of: find.byKey(const Key('cfFilterDay')), matching: find.byIcon(Icons.close)), scroll: true);
+        expect(find.byKey(const Key('cfFilter')), findsNothing, reason: 'the whole month again');
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('privacy mode: a day tapped is picked, its figure masked, which day it is readable; no box tells amounts', (tester) async {
+      await seed();
+      await h.pump(tester, isPrivate: true);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await span(tester, 'year');
+        await tap(tester, find.byKey(const Key('cfExpensesCard')));
+        expect(tester.widget<LineChart>(find.byType(LineChart)).data.lineTouchData.handleBuiltInTouches, isFalse);
+        await tapDay(tester, 9);
+        expect(masked(inKey('cfStatTotal', money.format(220))), isTrue);
+        expect(masked(inKey('cfFilterDay', 'Jan 10, 2026')), isFalse);
+        expect(masked(inKey('cfFilter', s.cfTransactions(1))), isFalse);
+      } finally {
+        await h.unmount(tester);
+      }
+    });
+
+    testWidgets('Income: a day of the line tapped shows its records', (tester) async {
+      await seed();
+      await h.pump(tester);
+      try {
+        await h.openTab(tester, 'Cash Flow');
+        await span(tester, 'year');
+        await tap(tester, find.byKey(const Key('cfIncomeCard')));
+        await tap(tester, find.byKey(const Key('cfChartMode:running')), scroll: true);
+        // 15 February: the salary.
+        await tapDay(tester, 45);
+        expect(inKey('cfStatTotal', money.format(3000)), findsOneWidget);
+        expect(inKey('cfStatAverage', '· Feb 15 2026'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('cfIncomeRecord:')),
+          findsOneWidget,
+        );
       } finally {
         await h.unmount(tester);
       }

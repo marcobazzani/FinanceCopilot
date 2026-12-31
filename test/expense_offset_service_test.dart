@@ -123,6 +123,59 @@ void main() {
       expect((await links()).map((l) => l.expenseId), [b]);
     });
 
+    test('an amount set: the same link, within what both sides leave once their other links are out', () async {
+      // The refund of 100 pays 40 of the 60 of a and 30 of the 80 of b; another refund paid 10 of a.
+      final a = await row(-60), b = await row(-80), refund = await row(100), other = await row(10);
+      final source = RefundSource.transaction(refund);
+      await offsets.link(source, {a: 40, b: 30});
+      await offsets.link(RefundSource.transaction(other), {a: 10});
+      final [ofA, ofB, ofOther] = await links();
+      expect(await offsets.roomOf(ofA.id), 50, reason: 'a leaves 60 − 10, the refund 100 − 30: the least');
+      expect(await offsets.roomOf(999), isNull);
+
+      await offsets.setAmount(ofA.id, 50);
+      final set = (await links()).first;
+      expect((set.id, set.expenseId, set.refundTransactionId, set.amount, set.createdAt), (ofA.id, a, refund, 50.0, ofA.createdAt));
+      expect(await offsets.usedOf(source), 80);
+      expect(await offsets.roomOf(ofA.id), 50, reason: 'its own amount is no part of what holds it back');
+
+      final refusals = <String, Future<void> Function()>{
+        'more than the expense leaves': () => offsets.setAmount(ofA.id, 50.01),
+        'more than the refund leaves': () => offsets.setAmount(ofB.id, 50.01),
+        'nothing': () => offsets.setAmount(ofA.id, 0.004),
+        'a link that is gone': () => offsets.setAmount(999, 5),
+      };
+      for (final MapEntry(key: why, value: attempt) in refusals.entries) {
+        await expectLater(attempt(), throwsArgumentError, reason: why);
+      }
+      expect([for (final l in await links()) (l.id, l.amount)], [(ofA.id, 50.0), (ofB.id, 30.0), (ofOther.id, 10.0)]);
+    });
+
+    test('a relink: the links replaced give their amount back to the new ones, in one go; refused, they stay', () async {
+      final shoes = await row(-80), train = await row(-30), dinner = await row(-70), refund = await row(100);
+      final source = RefundSource.transaction(refund);
+      await offsets.link(source, {shoes: 80, train: 20});
+      final [toShoes, toTrain] = await links();
+
+      // All of the refund was used: what the shoes held moves to the dinner and the rest of the train.
+      await offsets.link(source, {dinner: 70, train: 10}, replacing: {toShoes.id});
+      expect([for (final l in await links()) (l.expenseId, l.amount)], [(train, 20.0), (dinner, 70.0), (train, 10.0)]);
+      expect(await offsets.usedOf(source), 100);
+
+      final other = await row(50);
+      final [_, toDinner, _] = await links();
+      final refusals = <String, Future<void> Function()>{
+        "another refund's link": () => offsets.link(RefundSource.transaction(other), {shoes: 5}, replacing: {toDinner.id}),
+        'a link that is gone': () => offsets.link(source, {shoes: 5}, replacing: {toShoes.id}),
+        'more than the link held': () => offsets.link(source, {shoes: 70.01}, replacing: {toDinner.id}),
+        'more than the expense': () => offsets.link(source, {train: 1}, replacing: {toDinner.id}),
+      };
+      for (final MapEntry(key: why, value: attempt) in refusals.entries) {
+        await expectLater(attempt(), throwsArgumentError, reason: why);
+        expect([for (final l in await links()) l.id], [toTrain.id, toDinner.id, toDinner.id + 1], reason: '$why: nothing deleted');
+      }
+    });
+
     test('watchInputs emits again once a link is written', () async {
       final a = await row(-30), refund = await row(50);
       final seen = <int>[];

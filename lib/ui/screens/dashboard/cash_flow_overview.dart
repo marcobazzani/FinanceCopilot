@@ -728,6 +728,11 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
   /// The bar picked and the period it is a part of; null: the whole period.
   ({CashFlowPeriod period, int index})? _picked;
 
+  /// The day picked on the running chart and the period it is a day of;
+  /// null: none. The screen then shows that day: its figure, and the rows
+  /// that moved the line on it.
+  ({CashFlowPeriod period, DateTime day})? _pickedDay;
+
   /// What the Expenses screen is narrowed to (list rows or ring slices
   /// tapped, values added on a step), in the order picked; it stays across
   /// chart modes, spans and periods. Empty: all.
@@ -834,16 +839,31 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
     final byId = ref.watch(categoriesByIdProvider);
 
     // A bar picked shows its part: its figure, its lists, against the
-    // period's average part.
+    // period's average part. A day picked on the running chart shows that
+    // day, the same way.
     final bars = _barsOf(stats);
     final picked = _picked?.period == period ? _picked!.index : null;
-    final part = picked == null || picked >= bars.length ? null : bars[picked];
+    final pickedDay = _pickedDay?.period == period ? _pickedDay!.day : null;
+    final _Days? part = switch ((picked, pickedDay)) {
+      (final i?, _) when i < bars.length => (start: bars[i].start, end: bars[i].end),
+      (_, final d?) => (start: d, end: d),
+      _ => null,
+    };
     final partPeriod = part == null ? null : CashFlowPeriod.fromDays(part.start, part.end);
     final shown = partPeriod == null ? stats : _statsFor(ref, partPeriod, language: widget.language);
     void pick(int i) {
       if (i >= bars.length || bars[i].future) return;
       setState(() => _picked = picked == i ? null : (period: period, index: i));
     }
+
+    // A day of the line, by its index from the period's first day; tapped
+    // again, the whole period.
+    void pickDay(int i) {
+      final d = addDays(stats.start, i);
+      setState(() => _pickedDay = pickedDay == d ? null : (period: period, day: d));
+    }
+
+    void clearDay() => setState(() => _pickedDay = null);
 
     void step(int by) {
       if (period.canStep(by, first, today)) _showPeriod(ref, period.shifted(by));
@@ -870,9 +890,12 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
 
     // The average part: of the parts begun; narrowed, of those since its first
     // spending (a category first used in February is not averaged over
-    // January).
+    // January). A day picked where the parts are longer has none to stand
+    // against.
     final double? average;
-    if (narrowParts != null) {
+    if (pickedDay != null && partSpanOf(period) != CashFlowPartSpan.day) {
+      average = null;
+    } else if (narrowParts != null) {
       final firstUsed = narrowParts.indexWhere((a) => a.abs() >= 0.005);
       final parts = firstUsed < 0 ? 0 : stats.partsBegun - firstUsed;
       average = parts <= 0 ? null : narrowTotal! / parts;
@@ -947,6 +970,8 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
           start: stats.start,
           otherStart: stats.otherStart,
           language: widget.language,
+          onTap: pickDay,
+          picked: pickedDay == null ? null : daysBetween(stats.start, pickedDay),
         ),
         _ChartMode.bars => _BarsChart(
           bars: [
@@ -978,9 +1003,16 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
     }
 
     return PopScope(
-      canPop: _steps.isEmpty,
+      // Back drops what narrows the list, the last first: the day picked,
+      // then the steps.
+      canPop: _steps.isEmpty && pickedDay == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _steps.isNotEmpty) _removeStep(_steps.length - 1);
+        if (didPop) return;
+        if (pickedDay != null) {
+          clearDay();
+        } else if (_steps.isNotEmpty) {
+          _removeStep(_steps.length - 1);
+        }
       },
       child: Scaffold(
         appBar: AppBar(
@@ -994,6 +1026,7 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                   onChanged: (m) => setState(() {
                     _mode = m;
                     _picked = null;
+                    _pickedDay = null;
                   }),
                 ),
               ),
@@ -1124,7 +1157,8 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
             const SizedBox(height: 24),
             if (spending != null)
               switch (stat) {
-                _Stat.expenses when filter != null => _FilteredRows(
+                // Narrowed, or a day picked: the rows that make the figure, by day.
+                _Stat.expenses when filter != null || pickedDay != null => _FilteredRows(
                   filter: filter,
                   entries: [
                     for (final e in spending.entriesBetween(part?.start ?? stats.start, part == null ? stats.until : upTo(part.end)))
@@ -1132,7 +1166,10 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                   ],
                   locale: widget.locale,
                   language: widget.language,
-                  onClear: () => setState(() => _steps = const []),
+                  onClear: () => setState(() {
+                    _steps = const [];
+                    _pickedDay = null;
+                  }),
                   average: _measure == _SpentMeasure.average,
                   title: Wrap(
                     key: const Key('cfFilterSteps'),
@@ -1146,17 +1183,33 @@ class _StatScreenState extends ConsumerState<_StatScreen> {
                           onEdit: () => _editStep(i, spending, stats, accounts),
                           onRemove: () => _removeStep(i),
                         ),
+                      if (pickedDay != null)
+                        InputChip(
+                          key: const Key('cfFilterDay'),
+                          avatar: const Icon(Icons.event, size: 18),
+                          label: Text(fmt.fullDateFormat(widget.language).format(pickedDay)),
+                          deleteIcon: const Icon(Icons.close, size: 18),
+                          onDeleted: clearDay,
+                        ),
                     ],
                   ),
+                  // A day alone narrows nothing but the days: its list adds up
+                  // to its Expenses, as the whole period's does.
                   breakdown: breakdown
                       ? _SpentList(
-                          spending: narrowedData!,
-                          narrowed: true,
+                          spending: narrowedData ?? spending,
+                          narrowed: narrowedData != null,
                           stats: shown,
                           locale: widget.locale,
                           language: widget.language,
-                          by: _narrowBy,
-                          onBy: (by) => setState(() => _narrowBy = by),
+                          by: narrowedData != null ? _narrowBy : _spentBy,
+                          onBy: (by) => setState(() {
+                            if (narrowedData != null) {
+                              _narrowBy = by;
+                            } else {
+                              _spentBy = by;
+                            }
+                          }),
                           order: _order,
                           onOrder: (o) => setState(() => _order = o),
                           measure: _measure,
@@ -1994,9 +2047,10 @@ class _SpentListState extends ConsumerState<_SpentList> with _SpendingDrillDown<
 
 /// The spending rows a filter keeps, newest day first: a card naming the
 /// filter, how many rows it keeps and Clear; then each day under its date and
-/// its total, its rows on a card. A transaction opens in its editor.
+/// its total, its rows on a card. A transaction opens in its editor. Without
+/// a filter, the rows of the day picked ([title] names it).
 class _FilteredRows extends ConsumerWidget {
-  final _SpendFilter filter;
+  final _SpendFilter? filter;
   final List<SpendingEntry> entries;
   final String locale;
   final String language;
@@ -2041,11 +2095,12 @@ class _FilteredRows extends ConsumerWidget {
     // In averages, what a transaction of the filter costs on average.
     const all = Key('cfFilterAll');
     final perTransaction = average ? _perTransaction(_txSumsBy(entries, (_) => all)[all]) : null;
-    final avatar = switch (filter.kind) {
-      _FilterKind.category => CategoryAvatar(category: byId[filter.key]),
+    final avatar = switch (filter?.kind) {
+      _FilterKind.category => CategoryAvatar(category: byId[filter!.key]),
       _FilterKind.merchant => RowIconBadge(icon: Icons.storefront_outlined, color: scheme.outline, tint: 0.15),
       _FilterKind.account => RowIconBadge(icon: Icons.account_balance_outlined, color: scheme.primary, tint: 0.15),
       _FilterKind.currency => RowIconBadge(icon: Icons.currency_exchange, color: scheme.primary, tint: 0.15),
+      null => RowIconBadge(icon: Icons.event, color: scheme.primary, tint: 0.15),
     };
 
     // A transaction by its counterparty, the statement's words under it (the
@@ -2088,7 +2143,7 @@ class _FilteredRows extends ConsumerWidget {
             key: const Key('cfFilter'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
             leading: avatar,
-            title: title ?? Text(filter.label, style: theme.textTheme.titleMedium),
+            title: title ?? Text(filter?.label ?? '', style: theme.textTheme.titleMedium),
             subtitle: PrivacySentence(
               perTransaction == null
                   ? s.cfTransactions(entries.length)

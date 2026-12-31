@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 
 import 'package:finance_copilot/database/database.dart';
@@ -96,34 +98,81 @@ class ExpenseOffsetService {
     return i == null ? null : (amount: i.amount, currency: i.currency, categoryId: null);
   }
 
-  /// What [source] already paid back, in its currency.
-  Future<double> usedOf(RefundSource source) async => _sum(
-    await (_db.select(_db.expenseOffsets)..where(
-          (o) => source.transactionId != null ? o.refundTransactionId.equals(source.transactionId!) : o.incomeId.equals(source.incomeId!),
-        ))
-        .get(),
+  /// What [source] already paid back, in its currency; the links [excluding]
+  /// left out.
+  Future<double> usedOf(RefundSource source, {Set<int> excluding = const {}}) async => _sum(
+    (await (_db.select(_db.expenseOffsets)..where(
+              (o) => source.transactionId != null ? o.refundTransactionId.equals(source.transactionId!) : o.incomeId.equals(source.incomeId!),
+            ))
+            .get())
+        .where((l) => !excluding.contains(l.id)),
   );
 
-  /// What already came back for each of [expenseIds], in their currency.
-  Future<Map<int, double>> refundedOf(Iterable<int> expenseIds) async {
+  /// What already came back for each of [expenseIds], in their currency; the
+  /// links [excluding] left out.
+  Future<Map<int, double>> refundedOf(Iterable<int> expenseIds, {Set<int> excluding = const {}}) async {
     final ids = expenseIds.toList();
     if (ids.isEmpty) return const {};
     final out = <int, double>{};
     for (final l in await (_db.select(_db.expenseOffsets)..where((o) => o.expenseId.isIn(ids))).get()) {
+      if (excluding.contains(l.id)) continue;
       out[l.expenseId] = (out[l.expenseId] ?? 0) + l.amount;
     }
     return out;
   }
 
   /// Links [source] to the expenses of [amounts] (expense id → what of it
-  /// came back, in the currency both share). Refused with an
+  /// came back, in the currency both share), in place of its links
+  /// [replacing]: a relink, what they held free again. Refused with an
   /// [ArgumentError], nothing written, when an amount is not positive, a side
   /// is not what it must be (the refund an inflow or a refund income record,
-  /// each expense an outflow of the same currency, none cancelled), or an
-  /// expense would come back for more than it cost, or the refund pay back
-  /// more than it is.
-  Future<void> link(RefundSource source, Map<int, double> amounts) => _db.transaction(() async {
+  /// each expense an outflow of the same currency, none cancelled), a link
+  /// replaced is not one of [source]'s, or an expense would come back for
+  /// more than it cost, or the refund pay back more than it is.
+  Future<void> link(RefundSource source, Map<int, double> amounts, {Set<int> replacing = const {}}) =>
+      _db.transaction(() => _link(source, amounts, replacing: replacing));
+
+  /// Sets what the link [linkId] pays back to [amount], in the currency both
+  /// sides share: the same link, its place among the others kept. Refused as
+  /// [link] refuses a link, nothing written: [amount] not positive or more
+  /// than [roomOf] says, a side no longer what it must be, the link gone.
+  Future<void> setAmount(int linkId, double amount) => _db.transaction(() async {
+    final link = await _linkById(linkId);
+    if (link == null) throw ArgumentError.value(linkId, 'linkId', 'no such link');
+    await _link(RefundSource.of(link), {link.expenseId: amount}, replacing: {linkId}, keep: link);
+  });
+
+  /// The most the link [linkId] can pay back, in the currency both sides
+  /// share: the least of what its refund and its expense leave once their
+  /// other links are taken out. Null when it or a side is gone.
+  Future<double?> roomOf(int linkId) async {
+    final link = await _linkById(linkId);
+    if (link == null) return null;
+    final source = RefundSource.of(link);
+    final refund = await amountOf(source);
+    final expense = await (_db.select(_db.transactions)..where((t) => t.id.equals(link.expenseId))).getSingleOrNull();
+    if (refund == null || expense == null) return null;
+    final ofRefund = _cents(refund.amount) - _cents(await usedOf(source, excluding: {linkId}));
+    final refunded = (await refundedOf([link.expenseId], excluding: {linkId}))[link.expenseId] ?? 0;
+    final ofExpense = _cents(-expense.amount) - _cents(refunded);
+    return max(0, min(ofRefund, ofExpense)) / 100;
+  }
+
+  Future<ExpenseOffset?> _linkById(int id) => (_db.select(_db.expenseOffsets)..where((o) => o.id.equals(id))).getSingleOrNull();
+
+  /// [link]'s checks and writes, in the caller's transaction. The links
+  /// [replacing] are deleted first, so what they held is free again; a
+  /// refusal rolls that back with the rest. [keep]: the one link written
+  /// keeps its id and when it was made (an amount set).
+  Future<void> _link(RefundSource source, Map<int, double> amounts, {required Set<int> replacing, ExpenseOffset? keep}) async {
     if (amounts.isEmpty) throw ArgumentError.value(amounts, 'amounts', 'no expense');
+    if (replacing.isNotEmpty) {
+      final replaced = await (_db.select(_db.expenseOffsets)..where((o) => o.id.isIn(replacing))).get();
+      if (replaced.length != replacing.length || !replaced.every(source.isSourceOf)) {
+        throw ArgumentError.value(replacing, 'replacing', 'not links of $source');
+      }
+      await (_db.delete(_db.expenseOffsets)..where((o) => o.id.isIn(replacing))).go();
+    }
     final String currency;
     final int capacity;
     if (source.transactionId case final id?) {
@@ -160,16 +209,22 @@ class ExpenseOffsetService {
         b.insert(
           _db.expenseOffsets,
           ExpenseOffsetsCompanion.insert(
+            id: Value.absentIfNull(keep?.id),
             expenseId: id,
             refundTransactionId: Value(source.transactionId),
             incomeId: Value(source.incomeId),
             amount: _cents(amount) / 100,
+            createdAt: Value.absentIfNull(keep?.createdAt),
           ),
         );
       }
     });
-    _log.info('link: $source pays back ${amounts.length} expense(s)');
-  });
+    _log.info(
+      keep != null
+          ? 'setAmount: link ${keep.id} of $source'
+          : 'link: $source pays back ${amounts.length} expense(s)${replacing.isEmpty ? '' : ', in place of ${replacing.length} link(s)'}',
+    );
+  }
 
   Future<int> unlink(int linkId) {
     _log.info('unlink: $linkId');

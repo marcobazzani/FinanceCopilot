@@ -203,8 +203,10 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     // rows (merged All-accounts view only: they have no account), and which
     // rows take a category. Resolved on every account's rows, never on this
     // account's alone: a row here can be the other leg of a transfer, which
-    // is never an adjustment. Null until it has loaded.
-    final resolution = ref.watch(ledgerResolutionProvider).value;
+    // is never an adjustment. Null until it has loaded. A relink picks as if
+    // the link it replaces were gone: what it holds is free again.
+    final replacing = widget.refundOf?.replacing?.link.id;
+    final resolution = ref.watch(replacing == null ? ledgerResolutionProvider : ledgerResolutionWithoutLinkProvider(replacing)).value;
     final categoriesById = ref.watch(categoriesByIdProvider);
     final roles = resolution?.roles;
 

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:finance_copilot/database/database.dart';
 import 'package:finance_copilot/services/domain/expense_offsets.dart' show AppliedOffset;
 import 'package:finance_copilot/services/providers/providers.dart';
+import 'package:finance_copilot/ui/screens/accounts/account_detail_screen.dart' show editRefundLink;
 import 'package:finance_copilot/ui/screens/dashboard/dashboard_screen.dart' show currencySymbol;
 import 'package:finance_copilot/ui/widgets/privacy_text.dart';
 import 'package:finance_copilot/utils/formatters.dart' as fmt;
@@ -13,8 +14,9 @@ import 'package:finance_copilot/utils/formatters.dart' as fmt;
 /// The refunds linked to the transaction [transactionId] — the refunds of an
 /// expense, or the expenses a refund pays back — or to the income record
 /// [incomeId] (a payslip's refund): each with its other side, what it pays
-/// back (masked: position size) and Unlink. A link the ledger does not count
-/// says so. Nothing at all without a link.
+/// back (masked: position size), Edit (its amount, or its refund moved to
+/// other expenses: [editRefundLink]) and Unlink. A link the ledger does not
+/// count says so. Nothing at all without a link.
 class RefundLinksSection extends ConsumerWidget {
   final int? transactionId;
   final int? incomeId;
@@ -55,6 +57,7 @@ class RefundLinksSection extends ConsumerWidget {
       }
       final symbol = currencySymbol(currency ?? byId[transactionId]?.currency ?? inputs.incomes[incomeId]?.currency ?? '');
       final notes = [if (day != null) dateFmt.format(day), if (!counted.contains(l.id)) s.refundLinkNotCounted];
+      void edit() => editRefundLink(context, ref, l, title: title, expense: described(byId[l.expenseId], l.expenseId));
       return ListTile(
         key: ValueKey('refundLink_${l.id}'),
         dense: true,
@@ -62,10 +65,17 @@ class RefundLinksSection extends ConsumerWidget {
         leading: const Icon(Icons.replay, size: 20),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: notes.isEmpty ? null : Text(notes.join(' · ')),
+        onTap: edit,
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             PrivacyText(fmt.currencyFormat(locale, symbol).format(l.amount), style: const TextStyle(fontWeight: FontWeight.w600)),
+            IconButton(
+              key: ValueKey('editRefundLink_${l.id}'),
+              icon: const Icon(Icons.edit_outlined, size: 20),
+              tooltip: s.refundLinkEdit,
+              onPressed: edit,
+            ),
             IconButton(
               key: ValueKey('unlinkRefund_${l.id}'),
               icon: const Icon(Icons.link_off, size: 20),

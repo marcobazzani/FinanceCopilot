@@ -1011,6 +1011,13 @@ class AppStrings {
   // each expense's day until the refund comes.
   String get refundsOwedSeries => _it ? 'Rimborsi in arrivo' : 'Refunds to come';
   String get unlinkRefund => _it ? 'Scollega' : 'Unlink';
+  // Editing a link: what it pays back, or its refund moved to other expenses.
+  String get refundLinkEdit => _it ? 'Modifica collegamento' : 'Edit link';
+  String get refundLinkEditTitle => _it ? 'Collegamento del rimborso' : 'Refund link';
+  String refundLinkAtMost(String max) => _it ? 'Al massimo $max' : 'At most $max';
+  String get refundRelink => _it ? 'Collega ad altre spese' : 'Link to other expenses';
+  String refundRelinkFrom(String expense) => _it ? 'Sostituisce il collegamento a $expense' : 'Replaces its link to $expense';
+  String get refundLinkUpdatedSnack => _it ? 'Collegamento del rimborso aggiornato' : 'Refund link updated';
   String get refundLinkNotCounted => _it
       ? 'Non conteggiato: il registro spiega già una delle due righe, o non ci sta più'
       : 'Not counted: the ledger explains one of its rows otherwise, or it no longer fits';

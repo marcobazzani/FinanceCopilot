@@ -5,14 +5,28 @@ part of 'account_detail_screen.dart';
 /// that is a payslip's credit carrying a refund record in Income is that
 /// record ([payslipDay]: its day), so the refund counts once; an inflow its
 /// Income records already hold as income ([recordedAsIncome]: their day) can
-/// be no refund as well.
+/// be no refund as well. A relink ([replacing]: the link, and what its
+/// expense is called) moves a link of the refund to other expenses: what it
+/// holds is in [left], and its expense can take it back.
 class RefundPick {
   final RefundSource source;
   final String currency;
   final double left;
   final DateTime? payslipDay;
   final DateTime? recordedAsIncome;
-  const RefundPick({required this.source, required this.currency, required this.left, this.payslipDay, this.recordedAsIncome});
+  final ({ExpenseOffset link, String expense})? replacing;
+  const RefundPick({
+    required this.source,
+    required this.currency,
+    required this.left,
+    this.payslipDay,
+    this.recordedAsIncome,
+    this.replacing,
+  });
+
+  /// The links the one made replaces: what [ExpenseOffsetService.link]
+  /// deletes first.
+  Set<int> get replacedIds => {?replacing?.link.id};
 }
 
 /// Opens All accounts, with its filters, on the expenses [source] can pay
@@ -20,12 +34,19 @@ class RefundPick {
 /// less. An insurance refund can list only the expenses it pays back under a
 /// coverage ([_RefundCoverageFilter]). An inflow carrying a payslip's refund
 /// record is that record. Says so instead when nothing is left of the refund.
-Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource source) async {
+/// With [replacing], a relink: the link's own refund, all it holds free again
+/// and offered first, the expenses listed as if it were gone.
+Future<void> openRefundPicker(
+  BuildContext context,
+  WidgetRef ref,
+  RefundSource source, {
+  ({ExpenseOffset link, String expense})? replacing,
+}) async {
   final s = ref.read(appStringsProvider);
   final offsets = ref.read(expenseOffsetServiceProvider);
   var src = source;
   DateTime? payslipDay, recordedAsIncome;
-  if (source.transactionId case final id?) {
+  if (source.transactionId case final id? when replacing == null) {
     final held = await offsets.recordsHeldBy(id);
     if (held.refundRecordId case final record?) {
       src = RefundSource.income(record);
@@ -35,7 +56,7 @@ Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource 
   }
   final refund = await offsets.amountOf(src);
   if (refund == null) return;
-  final left = refund.amount - await offsets.usedOf(src);
+  final left = refund.amount - await offsets.usedOf(src, excluding: {?replacing?.link.id});
   if (!context.mounted) return;
   if ((left * 100).round() <= 0) {
     showInfoSnack(context, s.refundNothingLeft);
@@ -46,10 +67,45 @@ Future<void> openRefundPicker(BuildContext context, WidgetRef ref, RefundSource 
     MaterialPageRoute(
       builder: (_) => AccountDetailScreen(
         account: buildAllAccountsVirtual(s.allAccounts),
-        refundOf: RefundPick(source: src, currency: refund.currency, left: left, payslipDay: payslipDay, recordedAsIncome: recordedAsIncome),
+        refundOf: RefundPick(
+          source: src,
+          currency: refund.currency,
+          left: left,
+          payslipDay: payslipDay,
+          recordedAsIncome: recordedAsIncome,
+          replacing: replacing,
+        ),
       ),
     ),
   );
+}
+
+/// Edits the link [link]: what it pays back, within what its refund and its
+/// expense leave ([ExpenseOffsetService.roomOf]); or its refund moved to other
+/// expenses, in the picker, the link replaced. [title] names its other side as
+/// the list of links does, [expense] its expense.
+Future<void> editRefundLink(BuildContext context, WidgetRef ref, ExpenseOffset link, {required String title, required String expense}) async {
+  final s = ref.read(appStringsProvider);
+  final service = ref.read(expenseOffsetServiceProvider);
+  final source = RefundSource.of(link);
+  final (room, refund) = (await service.roomOf(link.id), await service.amountOf(source));
+  if (room == null || refund == null || !context.mounted) return;
+  final edit = await showDialog<({double? amount, bool relink})>(
+    context: context,
+    builder: (_) => _RefundLinkDialog(link: link, title: title, room: room, currency: refund.currency),
+  );
+  if (edit == null || !context.mounted) return;
+  if (edit.relink) return openRefundPicker(context, ref, source, replacing: (link: link, expense: expense));
+  final amount = edit.amount;
+  if (amount == null) return;
+  try {
+    await service.setAmount(link.id, amount);
+  } on ArgumentError catch (e) {
+    _log.warning('refund link amount refused: $e');
+    if (context.mounted) showInfoSnack(context, s.refundLinkRefused);
+    return;
+  }
+  if (context.mounted) showInfoSnack(context, s.refundLinkUpdatedSnack);
 }
 
 /// The refund amount typed in the picker ([text], in [locale]): in cents, and
@@ -119,12 +175,13 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     ];
   }
 
-  /// What the refund amount starts at: all that is left of the refund.
+  /// What the refund amount starts at: all that is left of the refund; on a
+  /// relink, what the link held.
   String _initialRefundPart() {
     final pick = widget.refundOf;
     if (pick == null) return '';
     final locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
-    return fmt.editableFigure(pick.left, fmt.amountFormat(locale), locale: locale);
+    return fmt.editableFigure(pick.replacing?.link.amount ?? pick.left, fmt.amountFormat(locale), locale: locale);
   }
 
   /// The coverage the listed expenses are paid back under, and the refund
@@ -165,7 +222,8 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
   /// Links the refund to the picked expenses: for [amounts] (expense id →
   /// cents), or — with none — for amounts said expense by expense in the
   /// allocation dialog. Out of the refund amount typed and of what is left
-  /// of the refund now, not when the picking began.
+  /// of the refund now, not when the picking began; a relink replaces its
+  /// link in the same write.
   Future<void> _linkRefund(List<Transaction> all, OffsetResolution offsets, {Map<int, int>? amounts}) async {
     final pick = widget.refundOf!;
     final s = ref.read(appStringsProvider);
@@ -180,7 +238,7 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     if (picked.isEmpty) return;
     final refund = await service.amountOf(pick.source);
     if (refund == null || !mounted) return;
-    final leftNow = ((refund.amount - await service.usedOf(pick.source)) * 100).round();
+    final leftNow = ((refund.amount - await service.usedOf(pick.source, excluding: pick.replacedIds)) * 100).round();
     if (!mounted) return;
     final Map<int, double>? linked;
     if (amounts != null) {
@@ -189,7 +247,12 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
       linked = await showDialog<Map<int, double>>(
         context: context,
         builder: (_) => _RefundAllocationDialog(
-          pick: RefundPick(source: pick.source, currency: pick.currency, left: (part.cents < leftNow ? part.cents : leftNow) / 100),
+          pick: RefundPick(
+            source: pick.source,
+            currency: pick.currency,
+            left: (part.cents < leftNow ? part.cents : leftNow) / 100,
+            replacing: pick.replacing,
+          ),
           expenses: picked,
           offsets: offsets,
         ),
@@ -197,7 +260,7 @@ extension _AccountDetailRefundPick on _AccountDetailScreenState {
     }
     if (linked == null || linked.isEmpty || !mounted) return;
     try {
-      await service.link(pick.source, linked);
+      await service.link(pick.source, linked, replacing: pick.replacedIds);
     } on ArgumentError catch (e) {
       _log.warning('refund link refused: $e');
       if (mounted) showInfoSnack(context, s.refundLinkRefused);
@@ -269,6 +332,11 @@ class _RefundPickHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
+        // A relink: the link the one made replaces.
+        if (pick.replacing case final r?) ...[
+          Text(s.refundRelinkFrom(r.expense), key: const Key('refundRelinkFrom'), style: theme.textTheme.bodyMedium),
+          const SizedBox(height: 8),
+        ],
         _RefundCoverageFilter(pick: pick, part: part, locale: locale, s: s, onChanged: onCoverageChanged),
       ],
     );
@@ -725,6 +793,86 @@ class _RefundAllocationDialogState extends ConsumerState<_RefundAllocationDialog
                 })
               : null,
           child: Text(s.refundLink),
+        ),
+      ],
+    );
+  }
+}
+
+/// What the link [link] pays back, typed: at most [room], what its refund and
+/// its expense leave (masked: position size). Save pops the amount; Link to
+/// other expenses pops the relink; nothing when cancelled. [title] names the
+/// link's other side.
+class _RefundLinkDialog extends ConsumerStatefulWidget {
+  final ExpenseOffset link;
+  final String title;
+  final double room;
+  final String currency;
+  const _RefundLinkDialog({required this.link, required this.title, required this.room, required this.currency});
+
+  @override
+  ConsumerState<_RefundLinkDialog> createState() => _RefundLinkDialogState();
+}
+
+class _RefundLinkDialogState extends ConsumerState<_RefundLinkDialog> {
+  late final String _locale = ref.read(appLocaleProvider).value ?? Platform.localeName;
+  late final _amount = TextEditingController(text: fmt.editableFigure(widget.link.amount, fmt.amountFormat(_locale), locale: _locale));
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
+    final theme = Theme.of(context);
+    final money = fmt.currencyFormat(_locale, currencySymbol(widget.currency));
+    final read = _readRefundPart(_amount.text, left: widget.room, locale: _locale, s: s);
+    final cents = read.error == null ? read.cents : 0;
+    final canSave = cents > 0 && cents != (widget.link.amount * 100).round();
+    return AlertDialog(
+      title: Text(s.refundLinkEditTitle),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyLarge),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('refundLinkAmount'),
+              controller: _amount,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                border: const OutlineInputBorder(),
+                labelText: s.refundPartLabel,
+                errorText: read.error,
+                helper: PrivacySentence(
+                  s.refundLinkAtMost(privacySlot(0)),
+                  figures: [money.format(widget.room)],
+                  key: const Key('refundLinkRoom'),
+                ),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          key: const Key('refundLinkRelink'),
+          icon: const Icon(Icons.swap_horiz, size: 18),
+          label: Text(s.refundRelink),
+          onPressed: () => Navigator.pop(context, (amount: null, relink: true)),
+        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(s.cancel)),
+        FilledButton(
+          key: const Key('refundLinkSave'),
+          onPressed: canSave ? () => Navigator.pop(context, (amount: cents / 100, relink: false)) : null,
+          child: Text(s.save),
         ),
       ],
     );

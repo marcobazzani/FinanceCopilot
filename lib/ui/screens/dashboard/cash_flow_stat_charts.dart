@@ -49,7 +49,10 @@ HorizontalLine _zeroLine(ColorScheme scheme) => HorizontalLine(y: 0, color: sche
 /// change shown with it), neutral without one. Amounts appear only on the
 /// detailed chart, and never in privacy mode: touching it there tells, for
 /// the day touched, the period's total and the other period's on the same
-/// day of it ([start], [otherStart]), and how far apart they are.
+/// day of it ([start], [otherStart]), and how far apart they are. A day of
+/// the line tapped goes to [onTap], by its index from the period's first day,
+/// privacy mode or not; the one [picked] is marked, a line down to it and a
+/// dot on it.
 class _RunningChart extends ConsumerWidget {
   final List<double> now;
   final List<double>? before;
@@ -73,6 +76,8 @@ class _RunningChart extends ConsumerWidget {
   final DateTime? start;
   final DateTime? otherStart;
   final String language;
+  final ValueChanged<int>? onTap;
+  final int? picked;
   const _RunningChart({
     required this.now,
     required this.before,
@@ -87,6 +92,8 @@ class _RunningChart extends ConsumerWidget {
     this.start,
     this.otherStart,
     this.language = 'en',
+    this.onTap,
+    this.picked,
   });
 
   /// The box shown for the day [x] touched: the figure and the change between
@@ -134,7 +141,9 @@ class _RunningChart extends ConsumerWidget {
     final labels = {for (final t in ticks) t.x: t.label};
     List<FlSpot> spots(List<double> values) => [for (final (i, v) in values.indexed) FlSpot(i + 1.0, v)];
     final last = now.isEmpty ? null : FlSpot(now.length.toDouble(), now.last);
+    final pickedX = picked == null ? null : picked! + 1.0;
     final textStyle = TextStyle(fontSize: detailed ? 11 : 10, color: scheme.onSurfaceVariant);
+    final tap = onTap;
 
     return LineChart(
       duration: const Duration(milliseconds: 350),
@@ -153,7 +162,16 @@ class _RunningChart extends ConsumerWidget {
         ),
         borderData: FlBorderData(show: false),
         lineTouchData: LineTouchData(
-          enabled: detailed && !isPrivate,
+          // A tap picks a day in privacy mode too, where no box tells amounts.
+          enabled: (detailed && !isPrivate) || tap != null,
+          handleBuiltInTouches: detailed && !isPrivate,
+          touchCallback: tap == null
+              ? null
+              : (event, response) {
+                  if (event is! FlTapUpEvent || response == null) return;
+                  final i = response.touchChartCoordinate.dx.round() - 1;
+                  if (i >= 0 && i < now.length) tap(i);
+                },
           touchTooltipData: LineTouchTooltipData(
             getTooltipColor: (_) => scheme.inverseSurface,
             fitInsideHorizontally: true,
@@ -164,6 +182,10 @@ class _RunningChart extends ConsumerWidget {
           ),
         ),
         extraLinesData: ExtraLinesData(
+          // The day picked, a line down to it.
+          verticalLines: [
+            if (pickedX != null) VerticalLine(x: pickedX, color: color.withValues(alpha: 0.6), strokeWidth: 1.5, dashArray: const [3, 3]),
+          ],
           horizontalLines: [
             if (range.minY < 0) _zeroLine(scheme),
             // Where each line ends, labelled at the right: the higher one above
@@ -243,7 +265,7 @@ class _RunningChart extends ConsumerWidget {
                 ),
               ),
               dotData: FlDotData(
-                checkToShowDot: (spot, _) => spot.x == last?.x,
+                checkToShowDot: (spot, _) => spot.x == last?.x || spot.x == pickedX,
                 getDotPainter: (_, _, _, _) =>
                     FlDotCirclePainter(radius: 4.5, color: color, strokeWidth: 4, strokeColor: color.withValues(alpha: 0.3)),
               ),

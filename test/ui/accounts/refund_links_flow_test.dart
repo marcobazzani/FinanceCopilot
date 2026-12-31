@@ -4,8 +4,9 @@
 // less; a tap picks them, the bar says what linking does (or why it cannot,
 // with the fix a tap away) and links, Edit amounts says how much of each. The
 // ledger then shows each expense net of it and the refund the expenses it
-// paid back; the edit screens list the links, unlink them, and refuse an edit
-// the links would no longer fit. An insurance refund can list only the
+// paid back; the edit screens list the links, set a link's amount or move its
+// refund to other expenses, unlink them, and refuse an edit the links would
+// no longer fit. An insurance refund can list only the
 // expenses it is of under a coverage — 80 at 80% is of 100; with a deductible,
 // the refund and the deductible — within ±0.10.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -318,6 +319,98 @@ void main() {
       expect(field(tester, const Key('refundPart')), figure(70), reason: '30 of it is used already');
       expect(find.text(s.refundPartFree(euro.format(70))), findsOneWidget);
       expect(find.text('Shoes'), findsOneWidget, reason: '50 of the shoes is still to come back');
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("a link's amount is set from its edit screen, within what both sides leave; above it, nothing saves", (tester) async {
+    await ExpenseOffsetService(db).link(RefundSource.transaction(refund), {shoes: 30});
+    final link = (await links()).single;
+    await pushEdit(tester, shoes, fineco);
+    try {
+      await tap(tester, find.byKey(ValueKey('editRefundLink_${link.id}')));
+      final dialog = find.byType(AlertDialog);
+      expect(find.descendant(of: dialog, matching: find.text(s.refundLinkEditTitle)), findsOneWidget);
+      expect(
+        find.descendant(of: dialog, matching: find.text('Shoes returned')),
+        findsOneWidget,
+        reason: 'its other side, as the list names it',
+      );
+      expect(field(tester, const Key('refundLinkAmount')), figure(30));
+      // The shoes cost 80, the refund is 100: 80 at most.
+      expect(find.text(s.refundLinkAtMost(euro.format(80))), findsOneWidget);
+      Finder save() => find.byKey(const Key('refundLinkSave'));
+      expect(tester.widget<FilledButton>(save()).onPressed, isNull, reason: 'nothing changed yet');
+      await tester.enterText(find.byKey(const Key('refundLinkAmount')), '80.01');
+      await settle(tester);
+      expect(find.text(s.refundTooMuch), findsOneWidget);
+      expect(tester.widget<FilledButton>(save()).onPressed, isNull);
+      await tester.enterText(find.byKey(const Key('refundLinkAmount')), '45');
+      await settle(tester);
+      await tap(tester, save());
+
+      expect(find.text(s.refundLinkUpdatedSnack), findsOneWidget);
+      expect([for (final l in await links()) (l.id, l.expenseId, l.amount)], [(link.id, shoes, 45.0)], reason: 'the same link');
+      expect(find.descendant(of: find.byKey(const Key('refundLinksSection')), matching: find.text(euro.format(45))), findsOneWidget);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets("privacy: a link's room is masked, its other side readable", (tester) async {
+    await ExpenseOffsetService(db).link(RefundSource.transaction(refund), {shoes: 30});
+    final link = (await links()).single;
+    final (t, a) = (await transaction(refund), await account(revolut));
+    await pump(tester, _Launcher(() => TransactionEditScreen(transaction: t, account: a)), isPrivate: true);
+    await tap(tester, find.byKey(const Key('open')));
+    try {
+      await tap(tester, find.byKey(ValueKey('editRefundLink_${link.id}')));
+      final dialog = find.byType(AlertDialog);
+      expect(
+        masked(find.descendant(of: dialog, matching: find.text(euro.format(80)))),
+        isTrue,
+        reason: 'what is left is position size',
+      );
+      expect(masked(find.descendant(of: dialog, matching: find.text('Shoes'))), isFalse);
+    } finally {
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('a refund used in full moves to other expenses: the picker offers what the link held, its expense free again', (tester) async {
+    await ExpenseOffsetService(db).link(RefundSource.transaction(refund), {shoes: 80, groceries: 20});
+    final [toShoes, toGroceries] = await links();
+    await pushEdit(tester, refund, revolut);
+    try {
+      await tap(tester, find.byKey(ValueKey('editRefundLink_${toShoes.id}')));
+      await tap(tester, find.byKey(const Key('refundLinkRelink')));
+      expect(find.text(s.refundPickTitle), findsOneWidget, reason: 'all of it is used, and still it opens');
+      expect(field(tester, const Key('refundPart')), figure(80), reason: 'what the link held');
+      expect(find.text(s.refundPartFree(euro.format(80))), findsOneWidget);
+      expect(find.text(s.refundRelinkFrom('Shoes')), findsOneWidget);
+      for (final listed in ['Shoes', 'Groceries', 'Train']) {
+        expect(find.text(listed), findsOneWidget, reason: '$listed: the shoes as if the link were gone');
+      }
+
+      await pick(tester, 'Train');
+      await tap(tester, find.byKey(const Key('refundUseOnly')));
+      expect(find.text(s.refundOnOneInFull(euro.format(30), 'Train')), findsOneWidget);
+      await tap(tester, find.byKey(const Key('refundPickLink')));
+
+      expect(find.text(s.refundLinkedSnack(1)), findsOneWidget);
+      expect(
+        [for (final l in await links()) (l.id == toGroceries.id, l.expenseId, l.amount)],
+        [(true, groceries, 20.0), (false, train, 30.0)],
+        reason: 'the link to the shoes replaced, the other kept',
+      );
+      final section = find.byKey(const Key('refundLinksSection'));
+      expect(
+        find.descendant(of: section, matching: find.text('Train')),
+        findsOneWidget,
+        reason: 'back on its edit screen',
+      );
+      expect(find.descendant(of: section, matching: find.text('Shoes')), findsNothing);
     } finally {
       await unmount(tester);
     }

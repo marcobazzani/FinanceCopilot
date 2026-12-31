@@ -13,6 +13,10 @@ class RefundSource {
   const RefundSource.transaction(int id) : transactionId = id, incomeId = null;
   const RefundSource.income(int id) : transactionId = null, incomeId = id;
 
+  /// The source [link] pays its expense back with.
+  factory RefundSource.of(ExpenseOffset link) =>
+      link.refundTransactionId != null ? RefundSource.transaction(link.refundTransactionId!) : RefundSource.income(link.incomeId!);
+
   /// Whether [link] pays an expense back with this source.
   bool isSourceOf(ExpenseOffset link) => transactionId != null ? link.refundTransactionId == transactionId : link.incomeId == incomeId;
 

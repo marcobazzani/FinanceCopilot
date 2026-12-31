@@ -218,7 +218,16 @@ final ledgerSnapshotProvider = StreamProvider<LedgerSnapshot>((ref) {
 /// account's too: whether a row is an adjustment depends on the other
 /// accounts' rows (a transfer's other leg), so it is never resolved on one
 /// account's rows.
-final ledgerResolutionProvider = FutureProvider<LedgerResolution>((ref) async {
+final ledgerResolutionProvider = FutureProvider<LedgerResolution>((ref) => _resolveLedgerOf(ref));
+
+/// [ledgerResolutionProvider] as if the refund link [linkId] were gone: what
+/// relinking that refund picks its expenses against, what the link holds
+/// free again on both of its sides.
+final ledgerResolutionWithoutLinkProvider = FutureProvider.autoDispose.family<LedgerResolution, int>(
+  (ref, linkId) => _resolveLedgerOf(ref, withoutLink: linkId),
+);
+
+Future<LedgerResolution> _resolveLedgerOf(Ref ref, {int? withoutLink}) async {
   // Watched before the await: a dependency first read after it would be read
   // on a ref the await may have outlived.
   final s = ref.watch(appStringsProvider);
@@ -230,13 +239,21 @@ final ledgerResolutionProvider = FutureProvider<LedgerResolution>((ref) async {
   return resolveLedger(
     transactions: transactions,
     adjustments: adjustments,
-    offsets: offsets,
+    offsets: withoutLink == null
+        ? offsets
+        : OffsetInputs(
+            links: [
+              for (final l in offsets.links)
+                if (l.id != withoutLink) l,
+            ],
+            incomes: offsets.incomes,
+          ),
     adjustedLabel: s.adjustedForLabel,
     reimbLabel: s.reimbForLabel,
     savingForLabel: s.savingForLabel,
     financedLabel: s.financedForLabel,
   );
-});
+}
 
 /// Set when rules changed since the last classifier run — the management
 /// screen shows a "reclassify" reminder until the user runs it.
