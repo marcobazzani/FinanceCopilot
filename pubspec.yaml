@@ -21,7 +21,9 @@ dependencies:
   # Database (drift + SQLite)
   drift: ^2.35.0
   # SQLite itself is bundled by sqlite3's build hooks (no Flutter plugin).
-  sqlite3: ^3.6.0
+  # 3.9.2 or later: before it, quitting the app could finalize a statement
+  # twice and abort it (a crash report on macOS).
+  sqlite3: ^3.9.2
   path_provider: ^2.1.6
   path: ^1.9.1
   # Checksums binding a Drive backup's stamp to its content
