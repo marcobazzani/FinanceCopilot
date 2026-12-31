@@ -139,9 +139,6 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('ALTER TABLE accounts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
         await customStatement('UPDATE accounts SET sort_order = id');
       }
-      if (from < 4) {
-        await _createIndexes();
-      }
       if (from < 5) {
         await customStatement('ALTER TABLE assets ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
         await customStatement('UPDATE assets SET sort_order = id');
@@ -335,12 +332,11 @@ class AppDatabase extends _$AppDatabase {
         _log.info('Migration 24: added value_date to asset_events and incomes');
       }
       if (from < 25) {
-        await _createIndexes();
         await customStatement(
           "INSERT OR REPLACE INTO app_configs (key, value) "
           "VALUES ('PENDING_BALANCE_RECALC', '1')",
         );
-        _log.info('Migration 25: added indexes, flagged balance recalculation');
+        _log.info('Migration 25: flagged balance recalculation');
       }
       if (from < 26) {
         // Drop ghost columns left over from removed bank-import feature.
@@ -589,7 +585,6 @@ class AppDatabase extends _$AppDatabase {
         if (!await _tableExists('pillar_assets')) {
           await m.createTable(pillarAssets);
         }
-        await _createIndexes();
         _log.info('Migration 36: created pillars + pillar_assets');
       }
       if (from < 37) {
@@ -729,7 +724,6 @@ class AppDatabase extends _$AppDatabase {
             'REFERENCES portfolio_models(id) ON DELETE SET NULL',
           );
         }
-        await _createIndexes();
         _log.info('Migration 41: created portfolio models and linked pillars');
       }
       if (from < 42) {
@@ -847,10 +841,10 @@ class AppDatabase extends _$AppDatabase {
         if (!await _hasColumn('auto_categorization_rules', 'amount_max')) {
           await customStatement('ALTER TABLE auto_categorization_rules ADD COLUMN amount_max REAL NULL');
         }
-        await _createIndexes();
         await seedDefaultCategories();
         _log.info('Migration 50: transaction categorization columns + default categories');
       }
+      await _createIndexes();
     },
     beforeOpen: (details) async {
       await _purgeOrphanedTransactions();
@@ -1039,6 +1033,9 @@ class AppDatabase extends _$AppDatabase {
     return row.read<int>('cnt') > 0;
   }
 
+  /// The indexes of the current schema. An upgrade creates them after its
+  /// last step, never in a step: they index tables and columns a later step
+  /// may be the one to add.
   Future<void> _createIndexes() async {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_transactions_account_date_id '
